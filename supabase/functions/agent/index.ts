@@ -112,15 +112,23 @@ async function predict() {
   const now = new Date(), h48 = new Date(Date.now() + 48 * 3600e3);
   const { data: ms } = await sb.from("matches").select("id,league_id,home_id,away_id,utc_time,leagues(name),home:teams!matches_home_id_fkey(name),away:teams!matches_away_id_fkey(name)")
     .eq("status", "scheduled").gte("utc_time", now.toISOString()).lte("utc_time", h48.toISOString()).order("utc_time").limit(60);
-  const { data: done } = await sb.from("predictions").select("match_id,created_at").eq("model", "gemini").in("match_id", (ms || []).map((m) => m.id));
-  const { data: lus } = await sb.from("match_context").select("match_id,lineups_at,lineups->>type").in("match_id", (ms || []).map((m) => m.id));
+  const { data: done } = await sb.from("predictions").select("match_id,created_at,p_home,p_draw,p_away,exp_home,exp_away").eq("model", "gemini").in("match_id", (ms || []).map((m) => m.id));
+  const { data: lus } = await sb.from("match_context").select("match_id,lineups_at,lineups->>type,fair:bookie->fair,fat:house->fair_at").in("match_id", (ms || []).map((m) => m.id));
   const LU = new Map((lus || []).map((l: any) => [l.match_id, l]));
   const fresh = new Map((done || []).map((d) => [d.match_id, +new Date(d.created_at)]));
   // repetir si la última tiene más de 20 h (así se analiza ~2 veces: el día antes y cerca del inicio)
   // y de nuevo cuando salen las alineaciones confirmadas (~1 h antes)
   const conf = (m: any) => { const l: any = LU.get(m.id); return l?.type === "confirmed" && +new Date(l.lineups_at) > (fresh.get(m.id) || 0); };
-  const todo = (ms || []).filter((m) => !fresh.has(m.id) || Date.now() - fresh.get(m.id)! > 20 * 3600e3 || conf(m))
-    .sort((a: any, b: any) => (conf(b) ? 1 : 0) - (conf(a) ? 1 : 0)).slice(0, 4);
+  // también: si las cuotas se movieron 4+ puntos desde el último análisis (entró dinero o hubo noticias)
+  // y cada 3 h en las últimas 8 h antes del partido (bajas y cambios de última hora)
+  const moved = (m: any) => { const l: any = LU.get(m.id), f = l?.fair, a = l?.fat; if (!f || !a || !fresh.has(m.id)) return 0;
+    return Math.max(...["home", "draw", "away"].map((k) => Math.abs((+f[k] || 0) - (+a[k] || 0)))); };
+  const near = (m: any) => fresh.has(m.id) && +new Date(m.utc_time) - Date.now() < 8 * 3600e3 && Date.now() - fresh.get(m.id)! > 3 * 3600e3;
+  const why = (m: any) => !fresh.has(m.id) ? "" : conf(m) ? "salieron las alineaciones confirmadas" : moved(m) >= 0.04 ? `las cuotas se movieron ${Math.round(moved(m) * 100)} puntos desde tu último análisis` : near(m) ? "faltan pocas horas: revisa bajas y cambios de última hora" : "actualización diaria";
+  const pri = (m: any) => conf(m) ? 3 : moved(m) >= 0.04 ? 2 : near(m) ? 1 : 0;
+  const todo = (ms || []).filter((m) => !fresh.has(m.id) || Date.now() - fresh.get(m.id)! > 20 * 3600e3 || conf(m) || moved(m) >= 0.04 || near(m))
+    .sort((a: any, b: any) => pri(b) - pri(a)).slice(0, 4);
+  const prev = new Map((done || []).map((d: any) => [d.match_id, d]));
   const out: any[] = [];
   for (const m of todo as any[]) {
     try {
@@ -136,13 +144,14 @@ ${ctx}
 Cara a cara esta temporada: ${(h2h || []).map((x) => `${x.home_id === m.home_id ? m.home.name : m.away.name} local ${x.home_goals}-${x.away_goals}`).join("; ") || "ninguno"}
 ${await statsBlock(m.id, m.home.name, m.away.name)}
 ${(await sb.from("learning").select("value").eq("key", "summary").maybeSingle()).data?.value?.note || ""}
-Modelo estadístico Poisson+xG: local ${po?.p_home ?? "?"}, empate ${po?.p_draw ?? "?"}, visita ${po?.p_away ?? "?"}, goles esperados ${po?.exp_home ?? "?"}-${po?.exp_away ?? "?"}.
+${(() => { const d: any = prev.get(m.id); return d ? `TU ANÁLISIS ANTERIOR (${new Date(d.created_at).toISOString().slice(0, 16)} UTC): local ${d.p_home}, empate ${d.p_draw}, visita ${d.p_away}, goles ${d.exp_home}-${d.exp_away}. MOTIVO DE ESTE NUEVO ANÁLISIS: ${why(m)}. Ajusta tus probabilidades según lo que cambió; no repitas el análisis anterior si nada lo justifica.\n` : ""; })()}Modelo estadístico Poisson+xG: local ${po?.p_home ?? "?"}, empate ${po?.p_draw ?? "?"}, visita ${po?.p_away ?? "?"}, goles esperados ${po?.exp_home ?? "?"}-${po?.exp_away ?? "?"}.
 
 NOTICIAS DE LOS ÚLTIMOS 7 DÍAS (titulares de Google News):
 ${newsTxt(m.home.name, nh)}
 ${newsTxt(m.away.name, na)}
 
 ${SEARCH ? "Además, busca en la web lesionados, suspendidos, alineaciones probables y cuotas de este partido. " : ""}PIENSA COMO LA CASA DE APUESTAS: la casa fija cuotas para ganar sin importar el resultado; el público carga al favorito, a los equipos grandes, a "ambos marcan" y a "más goles", y la casa protege esos lados bajando su cuota. Identifica: (1) qué lado está cargando el público según el movimiento de cuotas y la popularidad; (2) qué resultado le conviene a la casa (el que hace perder a la mayoría); (3) si los datos reales (alineaciones, bajas claves, descanso, árbitro, fase del torneo, localía, hora, clima) respaldan o contradicen la cuota; (4) dónde hay valor (probabilidad propia mayor que la implícita de la cuota). No inventes cuotas: usa solo las del bloque MERCADO.
+DECIDE COMO EL ADMINISTRADOR DE LA CASA: si tú fijaras las cuotas de este partido, ¿qué probabilidad real darías a cada mercado, dónde pondrías la línea de goles y corners, y qué lado protegerías? Tus probabilidades finales deben ser las de ese administrador (frías, sin sesgo del público) y tus "picks" deben ser las apuestas que a la casa le dolería pagar porque el público las está despreciando o porque la cuota quedó alta.
 Ten en cuenta explícitamente: alineaciones y bajas (lesión o suspensión) y su peso real (rating), estado físico por descanso y carga de partidos, condición local/visitante, instancia del torneo (qué se juega cada uno), árbitro designado y hora del partido.
 Extrae de las noticias solo bajas y datos que aparezcan explícitamente; no inventes jugadores ni cuotas (deja "injuries" vacío y "odds" en 0 si no hay datos). Combina todo con los datos y el modelo; ajusta el modelo solo cuando la información lo justifique.
 Responde SOLO con un bloque \`\`\`json con este formato:
@@ -165,7 +174,7 @@ Las probabilidades suman 1. confidence (0 a 1) mide qué tan seguro estás del p
         exp_home: j.exp_home, exp_away: j.exp_away, p_over25: j.p_over25, p_btts: j.p_btts, pick: j.pick, confidence: j.confidence,
         top_scores: j.score ? [{ s: j.score }] : null, reasoning: j.reasoning });
       if (error) throw new Error(error.message);
-      await sb.from("match_context").upsert({ match_id: m.id, summary: j.preview || j.reasoning, picks: j.picks || [], house: j.house || null, injuries: j.injuries || [], sources: g.sources, updated_at: new Date().toISOString() }, { onConflict: "match_id" });
+      await sb.from("match_context").upsert({ match_id: m.id, summary: j.preview || j.reasoning, picks: j.picks || [], house: j.house ? { ...j.house, fair_at: (LU.get(m.id) as any)?.fair || null, reason: why(m) || "primer análisis" } : null, injuries: j.injuries || [], sources: g.sources, updated_at: new Date().toISOString() }, { onConflict: "match_id" });
       const { count: real } = await sb.from("odds").select("match_id", { count: "exact", head: true }).eq("match_id", m.id).eq("source", "the-odds-api");
       if (+j.odds?.home > 1 && !real) await sb.from("odds").upsert({ match_id: m.id, source: "gemini-web", bookmaker: j.odds.bookmaker || "web", home: j.odds.home, draw: j.odds.draw, away: j.odds.away, updated_at: new Date().toISOString() }, { onConflict: "match_id,bookmaker" });
       out.push({ id: m.id, ok: true, model: g.model, searched: g.searched, searchErr: g.searchErr.slice(0, 600) });
@@ -177,8 +186,13 @@ Las probabilidades suman 1. confidence (0 a 1) mide qué tan seguro estás del p
 
 // ---------- comentario en vivo (cada 15 min por partido) ----------
 async function liveNotes() {
-  const { data: ms } = await sb.from("matches").select("id,home_goals,away_goals,live_minute,home:teams!matches_home_id_fkey(name),away:teams!matches_away_id_fkey(name),leagues(name),match_context(live_at,picks)").eq("status", "live").limit(20);
-  const todo = (ms || []).filter((m: any) => !m.match_context?.live_at || Date.now() - +new Date(m.match_context.live_at) > 13 * 60e3).slice(0, 4);
+  const { data: ms } = await sb.from("matches").select("id,home_goals,away_goals,live_minute,home:teams!matches_home_id_fkey(name),away:teams!matches_away_id_fkey(name),leagues(name),match_context(live_at,picks,live_state)").eq("status", "live").limit(20);
+  const { data: rs } = await sb.from("match_stats").select("match_id,side,reds").in("match_id", (ms || []).map((m) => m.id));
+  const state = (m: any) => { const r = (k: string) => (rs || []).find((x) => x.match_id === m.id && x.side === k)?.reds ?? 0; return `${m.home_goals ?? 0}-${m.away_goals ?? 0}|${r("home")}-${r("away")}`; };
+  // cada 12 min, o al instante si hubo gol o expulsión desde el último comentario
+  const changed = (m: any) => m.match_context?.live_state?.s !== state(m);
+  const todo = (ms || []).filter((m: any) => !m.match_context?.live_at || changed(m) || Date.now() - +new Date(m.match_context.live_at) > 12 * 60e3)
+    .sort((a: any, b: any) => (changed(b) ? 1 : 0) - (changed(a) ? 1 : 0)).slice(0, 4);
   const out: any[] = [];
   for (const m of todo as any[]) {
     try {
@@ -194,10 +208,12 @@ ${[row("xG", H.xg, A.xg), row("Remates", H.shots, A.shots), row("A puerta", H.so
 Probabilidad final según el modelo en vivo: local ${lp ? pct(lp.p_home) : "?"}, empate ${lp ? pct(lp.p_draw) : "?"}, visita ${lp ? pct(lp.p_away) : "?"}; goles finales esperados ${lp?.exp_home ?? "?"}-${lp?.exp_away ?? "?"}.
 ${await statsBlock(m.id, m.home.name, m.away.name, "live")}
 Sugerencias de la previa: ${JSON.stringify(m.match_context?.picks || [])}
+${m.match_context?.live_state?.s && changed(m) ? `CAMBIO DESDE TU ÚLTIMO COMENTARIO: antes ${m.match_context.live_state.s.replace("|", " (rojas ").concat(")")}, ahora ${state(m).replace("|", " (rojas ").concat(")")}. Reajusta todo según este cambio.` : ""}
+PIENSA COMO EL TRADER EN VIVO DE LA CASA: tras cada gol, expulsión o cambio de ritmo la casa mueve las cuotas; decide qué cuota bajarías, cuál subirías y dónde el público se equivoca. Sugiere las apuestas que hoy tienen la cuota más alta de lo que deberían.
 Responde SOLO con \`\`\`json {"note":"3 o 4 viñetas que empiecen con • : quién domina y por qué (xG, remates, ocasiones), cómo va cada sugerencia de la previa y qué cambió","picks":[{"market":"","selection":"","prob":0.00,"why":""}]} con 2 o 3 sugerencias en vivo basadas en las probabilidades del modelo en vivo y el ritmo del partido.`;
       const g = await gemini(prompt, false);
       const j = parseJSON(g.text); if (!j) throw new Error("sin JSON");
-      await sb.from("match_context").upsert({ match_id: m.id, live_note: j.note, live_picks: j.picks || [], live_at: new Date().toISOString() }, { onConflict: "match_id" });
+      await sb.from("match_context").upsert({ match_id: m.id, live_note: j.note, live_picks: j.picks || [], live_at: new Date().toISOString(), live_state: { s: state(m), at: new Date().toISOString() } }, { onConflict: "match_id" });
       out.push({ id: m.id, ok: true });
     } catch (e) { out.push({ id: m.id, ok: false, err: String(e).slice(0, 200) }); }
   }
