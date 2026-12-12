@@ -106,6 +106,19 @@ textarea{width:100%;min-height:96px;border-radius:12px;border:1px solid var(--li
 .pick{border-left:4px solid var(--acc);background:var(--bg);border-radius:10px;padding:10px 12px;margin:8px 0}
 .pick b{font-family:"Barlow Condensed",sans-serif;font-size:20px}
 .match[data-mid]{cursor:pointer}.match[data-mid]:hover{background:var(--card)}
+.match .sc small{display:block;font:600 12px/1.2 Barlow,sans-serif;margin-top:3px}
+.rbx{grid-column:1/-1;display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;font-size:13px}
+.rbl{font-weight:700;color:var(--pitch2);text-transform:uppercase;letter-spacing:.04em;font-size:11px}
+.rbo{display:inline-flex;gap:4px;align-items:baseline;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-weight:700;font-variant-numeric:tabular-nums}
+.rbo i{font-style:normal;font-weight:500;color:var(--mute)}.rbo.off{opacity:.45}
+.rbs{color:var(--mute)}.rbtap{grid-column:1/-1;text-align:center;font-size:12px}
+.rbk{color:var(--acc);font-weight:600;text-decoration:none}
+#rbst{display:block;color:#b9d8c8}#rbst.ok::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#2ad572;margin-right:6px;animation:rbp 2s infinite}#rbst.err{color:#ffb4a6}
+@keyframes rbp{50%{opacity:.3}}
+.cnt{background:var(--acc);color:#fff;border-radius:9px;padding:0 6px;font-size:12px;margin-left:4px}
+#mrb{margin-top:10px}#mrb .rbx{justify-content:flex-start;color:#fff}#mrb .rbo{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.25);color:#fff}#mrb .rbo i,#mrb .rbs{color:#b9d8c8}#mrb .rbl{color:#b9d8c8}
+.rbsc{font:700 18px/1.2 "Barlow Condensed",sans-serif;margin-bottom:6px}.rbsc b{font-size:22px}
+@media(prefers-reduced-motion:reduce){#rbst.ok::before{animation:none}}
 [hidden]{display:none!important}
 footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 @media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}.race svg{height:190px}}
@@ -116,7 +129,7 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 <body>
 <header class="band">
 <div class="wrap">
-<div class="top"><h1 id="lname">Análisis de fútbol</h1><small id="upd">Cargando datos…</small></div>
+<div class="top"><h1 id="lname">Análisis de fútbol</h1><small><span id="upd">Cargando datos…</span><span id="rbst" aria-live="polite"></span></small></div>
 <div class="chips scroll" id="chips" role="group" aria-label="Liga"></div>
 <div class="hero">
 <div class="lead" id="lead"></div>
@@ -126,6 +139,7 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 </header>
 <nav class="tabs"><div class="in scroll" role="tablist" id="tabs">
 <button role="tab" data-t="tabla" aria-selected="true">Tabla</button>
+<button role="tab" data-t="vivo">En vivo<span class="cnt" id="vcnt" hidden></span></button>
 <button role="tab" data-t="partidos">Partidos</button>
 <button role="tab" data-t="equipo">Equipo</button>
 <button role="tab" data-t="pred">Comparar y predecir</button>
@@ -141,6 +155,11 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 <div class="tw"><table id="ttab"></table></div>
 <div class="legend" id="tleg"></div>
 <p class="mute" id="tnote"></p>
+</section>
+<section id="v-vivo" hidden>
+<div class="row" style="justify-content:space-between"><div class="seg" id="vf"><button data-v="all" aria-pressed="true">Todos</button><button data-v="app">Ligas de la app</button></div><span class="mute" id="vst"></span></div>
+<p class="mute" style="margin-top:-4px">Marcador, reloj, córners, tarjetas y cuotas 1X2 de Rushbet, sincronizados cada 10 segundos mientras la app está abierta.</p>
+<div id="vlist"><p class="mute">Conectando con Rushbet…</p></div>
 </section>
 <section id="v-partidos" hidden>
 <div class="row"><button id="rprev" aria-label="Jornada anterior">‹</button><select id="rsel" aria-label="Jornada"></select><button id="rnext" aria-label="Jornada siguiente">›</button></div>
@@ -178,10 +197,10 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 </section>
 </div></main>
 <div id="mview" hidden role="dialog" aria-modal="true" aria-label="Análisis del partido">
-<div class="mh band" style="padding-block:14px"><div class="wrap"><div class="row" style="margin:0 0 8px;justify-content:space-between"><span id="mcomp" class="mute" style="color:#b9d8c8"></span><button id="mclose" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.3)">Cerrar</button></div><div class="sc" id="mscore"></div></div></div>
+<div class="mh band" style="padding-block:14px"><div class="wrap"><div class="row" style="margin:0 0 8px;justify-content:space-between"><span id="mcomp" class="mute" style="color:#b9d8c8"></span><button id="mclose" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.3)">Cerrar</button></div><div class="sc" id="mscore"></div><div id="mrb"></div></div></div>
 <div class="band"><div class="wrap" id="mbody"><p class="mute">Cargando análisis…</p></div></div>
 </div>
-<footer class="band"><div class="wrap">Datos de FotMob, tomados el <span id="upd2"></span>. Las predicciones salen de un modelo de Poisson con los goles de local y visitante de esta temporada; son una estimación, no una certeza.</div></footer>
+<footer class="band"><div class="wrap">Datos de FotMob, tomados el <span id="upd2"></span>. Marcador, reloj, estadísticas y cuotas en vivo sincronizados con Rushbet. Las predicciones salen de un modelo de Poisson con los goles de local y visitante de esta temporada; son una estimación, no una certeza.</div></footer>
 <script>
 {
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -197,7 +216,7 @@ const fmtD=t=>new Date(t).toLocaleString('es',{weekday:'short',day:'numeric',mon
 const gs=s=>{const m=/(\d+)\s*-\s*(\d+)/.exec(s||'');return m?[+m[1],+m[2]]:null};
 const tname=id=>{const r=L.table.all.find(r=>r.id==id);return r?r.n:''};
 
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!window._swr){window._swr=1;location.reload()}})}
 const SB='https://iuormcgavibmuwwbouiw.supabase.co/rest/v1/',KEY='sb_publishable_SISl0fvDNS_pHbu0LAnkkA_CUFrezva';
 const ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml1b3JtY2dhdmlibXV3d2JvdWl3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcwMjkzMjMsImV4cCI6MjExMjYwNTMyM30.CkfwMi3g6cpV9VkBdTpyHYa3WciDbAPNsimaJc1aK8E',FN='https://iuormcgavibmuwwbouiw.supabase.co/functions/v1/';
 const q=t=>fetch(SB+t,{headers:{apikey:KEY}}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
@@ -214,7 +233,7 @@ async function loadSB(){
       xg:xgs.filter(r=>r.league_id==l.id).map(r=>({id:r.team_id,xg:+(+r.xg).toFixed(2),xga:+(+r.xga).toFixed(2),xpts:+(+r.xpts).toFixed(1),xpos:r.xpos}))},
     matches:ms.map(m=>({id:m.id,r:m.round,h:m.home_id,a:m.away_id,hn:TM.get(m.home_id)?.short_name,an:TM.get(m.away_id)?.short_name,t:m.utc_time,fin:m.status=='finished',live:m.status=='live',can:m.status=='cancelled',min:m.live_minute,sc:m.home_goals==null?null:m.home_goals+' - '+m.away_goals})),
     preds:pr,ctx:new Map(cx.map(c=>[String(c.match_id),c])),players:lead(l.id,'players'),teams:lead(l.id,'teams')}})}}
-function boot(d){D=d;if(!D.leagues[st.lg])st.lg=0;
+function boot(d){D=d;rbApply();if(!D.leagues[st.lg])st.lg=0;
   const u=new Date(D.updated).toLocaleString('es',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
   $('#upd').textContent='Actualizado: '+u;$('#upd2').textContent=u;
   $('#chips').innerHTML=D.leagues.map((l,i)=>`<button data-i="${i}">${esc(ES[l.id]||ES[l.name]||l.name)}</button>`).join('');
@@ -222,7 +241,7 @@ function boot(d){D=d;if(!D.leagues[st.lg])st.lg=0;
 loadSB().then(boot).catch(()=>fetch('data.json',{cache:'no-cache'}).then(r=>r.json()).then(boot)).catch(()=>{$('#upd').textContent='No se pudieron cargar los datos.'});
 // refresco: cada minuto si hay partidos en vivo, si no cada 10
 setInterval(()=>{if(!D||document.hidden)return;const live=D.leagues.some(l=>l.matches.some(m=>m.live));const k=Date.now();if(!live&&k-(window._lr||0)<6e5)return;window._lr=k;
-  loadSB().then(d=>{D=d;const u=new Date(D.updated).toLocaleString('es',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});$('#upd').textContent='Actualizado: '+u;setLeague(st.lg,true);setTab(st.tab)}).catch(()=>{})},6e4);
+  loadSB().then(d=>{D=d;rbApply();const u=new Date(D.updated).toLocaleString('es',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});$('#upd').textContent='Actualizado: '+u;setLeague(st.lg,true);setTab(st.tab)}).catch(()=>{})},6e4);
 
 function setLeague(i,first){st.lg=i;L=D.leagues[i];
   $$('#chips button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.i==i));
@@ -236,6 +255,7 @@ function setLeague(i,first){st.lg=i;L=D.leagues[i];
   ['#tsel','#pa','#pb'].forEach(s=>$(s).innerHTML=opts);
   $('#tsel').value=st.team;$('#pa').value=st.pa;$('#pb').value=st.pb;
   lead();race();tabla();rounds();equipo();pred();lideres();prono();presets();save();
+  setTimeout(()=>rbPre(L.id).then(r=>{if(r){rbApply();rbRender()}}));
 }
 
 // cumulative points & form per team from finished matches
@@ -286,10 +306,10 @@ function rounds(){const rs=[...new Set(L.matches.map(m=>String(m.r)))];
   if(st.round==null||!rs.includes(String(st.round))){const nx=L.matches.find(m=>!m.fin&&!m.can);st.round=String(nx?nx.r:rs[rs.length-1])}
   $('#rsel').value=st.round;partidos()}
 function mrow(m){const s=gs(m.sc);let sc,cl='';
-  if(m.fin&&s)sc=`${s[0]} - ${s[1]}`;else if(m.live){sc=(s?`${s[0]} - ${s[1]}`:'En vivo')+(m.min?` · ${m.min}`:'');cl=' live'}else if(m.can){sc='Cancelado';cl=' up'}else{sc=fmtD(m.t);cl=' up'}
+  if(m.fin&&s)sc=`${s[0]} - ${s[1]}`;else if(m.live){sc=(s?`${s[0]} - ${s[1]}`:'En vivo')+(m.min&&!m.rbLive?` · ${m.min}`:'');cl=' live'}else if(m.can){sc='Cancelado';cl=' up'}else{sc=fmtD(m.t);cl=' up'}
   const hw=s&&m.fin&&s[0]>s[1],aw=s&&m.fin&&s[1]>s[0];
   const bp=m.fin||m.can?null:bestPick(m);
-  return `<div class="match"${m.id?` data-mid="${esc(m.id)}" role="button" tabindex="0"`:''}><span class="h${hw?' w':''}">${esc(m.hn)}</span><span class="sc${cl}">${esc(sc)}</span><span class="${aw?'w':''}">${esc(m.an)}</span>${bp?`<span class="bp"><span>${esc(bp.t)}</span><b class="${bp.p>=.7?'hi':bp.p>=.55?'md':''}">${Math.round(bp.p*100)}%</b>${bp.fav?`<span class="mute">· ${esc(bp.fav)}</span>`:''}</span>`:''}</div>`}
+  return `<div class="match"${m.id?` data-mid="${esc(m.id)}" role="button" tabindex="0"`:''}><span class="h${hw?' w':''}">${esc(m.hn)}</span><span class="sc${cl}">${esc(sc)}${m.rbLive&&m.rb?.clk?`<small data-rbclk="${m.rb.id}">${esc(rbClock(m.rb.clk))}</small>`:''}</span><span class="${aw?'w':''}">${esc(m.an)}</span>${bp?`<span class="bp"><span>${esc(bp.t)}</span><b class="${bp.p>=.7?'hi':bp.p>=.55?'md':''}">${Math.round(bp.p*100)}%</b>${bp.fav?`<span class="mute">· ${esc(bp.fav)}</span>`:''}</span>`:''}${rbx(m)}</div>`}
 // apuesta más probable del partido: sugerencias del agente (en vivo primero); si no hay, el favorito del modelo
 function bestPick(m){const c=L.ctx?.get(String(m.id)),P=k=>(L.preds||[]).find(p=>p.match_id==m.id&&p.model==k);
   const pk=[...(m.live?c?.live_picks||[]:[]),...(c?.picks||[])].filter(x=>+x.prob>0).sort((a,b)=>b.prob-a.prob)[0];
@@ -372,7 +392,7 @@ function prono(){const P=L.preds||[];if(!P.length){$('#acc').innerHTML='';$('#pl
 // ---------- ficha del partido ----------
 const MKN={goals:'Goles totales',btts:'Ambos marcan',shots:'Remates totales',sot:'Remates a puerta',corners:'Corners totales',corners_home:'Corners local',corners_away:'Corners visitante',cards:'Tarjetas amarillas'};
 let mtimer=null,mcur=null;
-async function openMatch(id){mcur=String(id);const v=$('#mview');v.hidden=false;document.body.style.overflow='hidden';$('#mbody').innerHTML='<p class="mute">Cargando análisis…</p>';$('#mscore').innerHTML='';
+async function openMatch(id){mcur=String(id);const v=$('#mview');v.hidden=false;document.body.style.overflow='hidden';$('#mbody').innerHTML='<p class="mute">Cargando análisis…</p>';$('#mscore').innerHTML='';rbMatch();
   await renderMatch();clearInterval(mtimer);mtimer=setInterval(()=>{if(!document.hidden&&mcur&&window._mlive)renderMatch()},60e3)}
 function closeMatch(){$('#mview').hidden=true;document.body.style.overflow='';mcur=null;clearInterval(mtimer)}
 async function renderMatch(){const id=mcur;let r;
@@ -381,7 +401,7 @@ async function renderMatch(){const id=mcur;let r;
   if(mcur!==id)return;const [[m],[c],mk,st,pr,fc]=r;if(!m)return;
   const live=m.status=='live';window._mlive=live;const hn=m.home.short_name,an=m.away.short_name,pc=v=>Math.round(v*100)+'%';
   $('#mcomp').textContent=`${m.leagues.name} · ${live?'EN VIVO '+(m.live_minute||''):m.status=='finished'?'Finalizado':fmtD(m.utc_time)}${m.referee?' · Árbitro: '+m.referee:''}`;
-  $('#mscore').innerHTML=`<span style="text-align:right">${esc(m.home.name)}</span><b>${m.home_goals==null?'vs':esc(m.home_goals+' - '+m.away_goals)}</b><span>${esc(m.away.name)}</span>`;
+  $('#mscore').innerHTML=`<span style="text-align:right">${esc(m.home.name)}</span><b>${m.home_goals==null?'vs':esc(m.home_goals+' - '+m.away_goals)}</b><span>${esc(m.away.name)}</span>`;rbMatch();
   const P=k=>pr.find(p=>p.model==k),g=P('gemini'),po=P('poisson'),lv=P('live');
   const bar=(t,p)=>p?`<p style="margin:10px 0 4px;font-weight:600">${t}</p><div class="prob"><div style="width:${p.p_home*100}%;background:var(--pitch2)">${pc(p.p_home)}</div><div style="width:${p.p_draw*100}%;background:var(--draw)">${pc(p.p_draw)}</div><div style="width:${p.p_away*100}%;background:var(--acc)">${pc(p.p_away)}</div></div>`:'';
   const picks=(arr,t)=>arr?.length?`<h3 style="margin-top:16px">${t}</h3>`+arr.map(x=>`<div class="pick"><div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(x.market)}: <b>${esc(x.selection)}</b></span><b>${x.prob?pc(x.prob):''}</b></div><div class="mute">${esc(x.why||'')}</div></div>`).join(''):'';
@@ -473,7 +493,7 @@ async function histTab(){$('#hlist').innerHTML='<p class="mute">Cargando histori
   const TN=id=>L.table.all.find(t=>t.id==id)?.n||L.matches.find(m=>m.h==id)?.hn||L.matches.find(m=>m.a==id)?.an||id;
   $('#hlist').innerHTML=by.size?[...by.values()].slice(0,40).map(a=>{const m=a[0].matches,hn=TN(m.home_id),an=TN(m.away_id),b=a.filter(f=>f.source!='modelo'&&f.hit!=null);
     return `<details class="card" style="margin-top:10px"><summary style="cursor:pointer;display:flex;justify-content:space-between;gap:8px"><span><b>${esc(hn)} ${m.home_goals}-${m.away_goals} ${esc(an)}</b> <span class="mute">${esc(fmtD(m.utc_time))}</span></span><span>${b.filter(f=>f.hit).length}/${b.length} ✓</span></summary>${fcRows(a,hn,an)}</details>`}).join(''):'<p class="mute">Aún no hay partidos liquidados en esta liga. Los pronósticos se congelan al inicio de cada partido y aparecen aquí al terminar.</p>'}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-mid]');if(t)openMatch(t.dataset.mid)});
+document.addEventListener('click',e=>{const t=e.target.closest('[data-mid]');if(t&&!e.target.closest('a'))openMatch(t.dataset.mid)});
 document.addEventListener('keydown',e=>{if(e.key=='Escape'&&mcur)closeMatch();const t=e.target.closest?.('.match[data-mid]');if(t&&(e.key=='Enter'||e.key==' ')){e.preventDefault();openMatch(t.dataset.mid)}});
 $('#mclose').addEventListener('click',closeMatch);
 
@@ -495,7 +515,78 @@ async function ask(){const q=$('#q').value.trim();if(!q)return;
   catch(e){if(sample){try{const r=await sample(`Eres un analista de fútbol. Responde en español con viñetas y cifras. Usa solo estos datos.\n\n${ctx()}\n\nPregunta: ${q}`,{modelTier:'default',signal:ac.signal,onText:({text})=>{out.textContent=text}});out.textContent=r.text}catch(e2){out.textContent='No se pudo completar el análisis.'}}else out.textContent=e.name=='AbortError'?'Consulta detenida.':'No se pudo conectar con el agente. Revisa tu conexión e intenta de nuevo.'}
   $('#ask').disabled=false;$('#stop').hidden=true}
 
-function setTab(t){if(t=='ia'&&$('#tabia').hidden)t='tabla';st.tab=t;if(t=='hist')histTab();$$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t==t));$$('main section').forEach(s=>s.hidden=s.id!='v-'+t);save()}
+// ===== Rushbet en vivo: sincronización directa con el feed público de Rushbet (plataforma Kambi) =====
+// Cada 10 s (con la app abierta y visible) trae marcador, reloj, córners, tarjetas y cuotas 1X2 de todos los partidos en vivo,
+// y cada 2 min las cuotas previas de la liga seleccionada. Se cruza con los partidos de la app por nombre y hora.
+const RB={B:'https://us.offering-api.kambicdn.com/offering/v2018/rsico/',P:'lang=es_ES&market=CO&client_id=200&channel_id=1',
+  live:[],byId:new Map(),pre:{},link:new Map(),at:0,err:null,busy:false};
+const RBP={47:'england/premier_league/all',87:'spain/la_liga/all',55:'italy/serie_a/all',54:'germany/bundesliga/all',53:'france/ligue_1/all',
+  42:'champions_league/all/all',73:'europa_league/all/all',45:'copa_libertadores/all/all',112:'argentina/liga_profesional_argentina/all',130:'usa/mls/all',
+  131:'peru/liga_1/all',230:'mexico/liga_mx/all',246:'ecuador/liga_pro/all',268:'brazil/brasileirao_serie_a/all',273:'chile/primera_chile/all',
+  274:'colombia/liga_betplay_dimayor/all',9490:'colombia/copa_betplay_dimayor/all'};
+const rbN=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
+  .replace(/\b(fc|cf|ac|as|ss|sc|afc|cd|rc|rcd|ud|sd|ca|club|de|del|la|calcio|olympique|stade|sport|sporting|vfb|vfl|tsg|borussia|real)\b/g,' ')
+  .replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(w=>w.length>2);
+const rbSim=(a,b)=>{const A=rbN(a),B=rbN(b);if(!A.length||!B.length)return 0;return A.filter(x=>B.some(y=>y.startsWith(x)||x.startsWith(y))).length/Math.min(A.length,B.length)};
+function rbParse(x){const e=x.event,l=x.liveData||{},s=l.score,c=l.matchClock,f=l.statistics?.football;
+  const o=[x.mainBetOffer,...(x.betOffers||[])].find(b=>b&&b.betOfferType?.id==2);
+  const odds=o?Object.fromEntries((o.outcomes||[]).map(u=>[u.label,u.status=='OPEN'&&u.odds?u.odds/1000:null])):null;
+  return{id:e.id,h:e.homeName,a:e.awayName,t:e.start,state:e.state,path:(e.path||[]).slice(1).map(p=>p.name).join(' · ')||e.group,
+    sc:s?[s.home,s.away]:null,clk:c?{m:c.minute,s:c.second,run:c.running,per:c.period,pid:c.periodId,at:Date.now()}:null,
+    st:f&&f.home&&f.away?f:null,odds,women:/\((F|W)\)/.test(e.name+' '+(e.englishName||''))}}
+function rbClock(c){if(!c)return'';const p2=n=>String(n).padStart(2,'0');
+  if(!c.run)return /HALF_TIME|PAUSE|INTERMISSION/.test(c.pid||'')||/descanso|entretiempo/i.test(c.per||'')?'Descanso':(c.m!=null?c.m+':'+p2(c.s||0)+' · ':'')+(c.per||'Detenido');
+  const t=c.m*60+(c.s||0)+Math.floor((Date.now()-c.at)/1000);return Math.floor(t/60)+':'+p2(t%60)}
+async function rbJ(u){const r=await fetch(RB.B+u+(u.includes('?')?'&':'?')+RB.P,{cache:'no-store'});if(!r.ok)throw new Error('error '+r.status);return r.json()}
+async function rbLive(){if(RB.busy)return;RB.busy=true;
+  try{const j=await rbJ('event/live/open.json');RB.live=(j.liveEvents||[]).filter(x=>x.event?.sport=='FOOTBALL'&&!/esports/i.test((x.event.path||[]).map(p=>p.englishName).join(' '))).map(rbParse);
+    RB.byId=new Map(RB.live.map(e=>[e.id,e]));RB.at=Date.now();RB.err=null;rbApply();rbRender()}
+  catch(e){RB.err=navigator.onLine===false?'sin conexión':(e.message||'sin respuesta');rbStatus();if(!RB.at&&st.tab=='vivo')vivo()}finally{RB.busy=false}}
+async function rbPre(lid){const p=RBP[lid],k=RB.pre[lid];if(!p||k&&Date.now()-k.at<12e4)return false;RB.pre[lid]={at:Date.now(),evs:k?.evs||[]};
+  try{const j=await rbJ(`listView/football/${p}/matches.json?useCombined=true`);RB.pre[lid].evs=(j.events||[]).map(rbParse);return true}catch(e){return false}}
+// cruza los partidos de la app con los eventos de Rushbet; en vivo, el marcador de Rushbet manda
+function rbApply(){if(!D)return;
+  for(const lg of D.leagues){const cand=[...RB.live,...(RB.pre[lg.id]?.evs||[]).filter(e=>!RB.byId.has(e.id))].filter(e=>!e.women);
+    const nm=(id,s)=>{const r=lg.table.all.find(r=>r.id==id);return[s,r?.n,r?.f].filter(Boolean)};
+    for(const m of lg.matches){m.rb=null;m.rbLive=false;if(m.fin||m.can)continue;const t=+new Date(m.t);if(Math.abs(t-Date.now())>8*864e5)continue;
+      let e=null;const kid=RB.link.get(m.id);if(kid)e=cand.find(x=>x.id==kid)||null;
+      if(!e){let best=0;const H=nm(m.h,m.hn),A=nm(m.a,m.an);
+        for(const x of cand){if(Math.abs(+new Date(x.t)-t)>3*36e5)continue;const sh=Math.max(...H.map(n=>rbSim(n,x.h))),sa=Math.max(...A.map(n=>rbSim(n,x.a)));
+          if(sh>=.5&&sa>=.5&&sh+sa>best){best=sh+sa;e=x}}
+        if(e)RB.link.set(m.id,e.id)}
+      if(!e)continue;m.rb=e;
+      if(RB.byId.has(e.id)&&e.state=='STARTED'){m.rbLive=true;m.live=true;if(e.sc)m.sc=e.sc[0]+' - '+e.sc[1]}}}}
+function rbx(m,link){const e=m.rb;if(!e)return'';const o=e.odds,S=m.rbLive?e.st:null,K=['1','X','2'];
+  const od=o&&K.some(k=>o[k]!=null)?K.map(k=>`<span class="rbo${o[k]==null?' off':''}"><i>${k}</i>${o[k]==null?'–':o[k].toFixed(2)}</span>`).join(''):'';
+  const sus=o&&K.every(k=>o[k]==null)?'<span class="rbs">Cuotas suspendidas</span>':'';
+  const sx=S?`<span class="rbs">Córners ${S.home.corners??0}-${S.away.corners??0} · Amarillas ${S.home.yellowCards??0}-${S.away.yellowCards??0}${S.home.redCards||S.away.redCards?` · Rojas ${S.home.redCards??0}-${S.away.redCards??0}`:''}</span>`:'';
+  const lk=link?`<a class="rbk" href="https://www.rushbet.co/?page=sportsbook#event/${e.id}" target="_blank" rel="noopener">Ver en Rushbet ›</a>`:'';
+  return od||sx||lk?`<span class="rbx"><span class="rbl">Rushbet</span>${od}${sus}${sx}${lk}</span>`:''}
+function rbAgo(){if(!RB.at)return RB.err?'Rushbet: '+RB.err:'Conectando con Rushbet…';const s=Math.round((Date.now()-RB.at)/1000);
+  return (RB.err?'Rushbet: reintentando · ':'Rushbet en vivo · ')+(s<5?'ahora':'hace '+(s<60?s+' s':Math.round(s/60)+' min'))}
+function rbStatus(){const n=RB.live.length,c=$('#vcnt');if(c){c.textContent=RB.at?n:'';c.hidden=!RB.at}
+  const s=$('#rbst');if(s){s.textContent=rbAgo();s.className=RB.err?'err':RB.at?'ok':''}const v=$('#vst');if(v)v.textContent=rbAgo()}
+function rbMatch(){const b=$('#mrb');if(!b)return;let m=null;if(mcur&&D)for(const lg of D.leagues){m=lg.matches.find(x=>String(x.id)==mcur);if(m)break}
+  if(!m?.rb){b.innerHTML='';return}const e=m.rb;if(m.rbLive){const sb=$('#mscore b');if(sb&&e.sc)sb.textContent=e.sc[0]+' - '+e.sc[1];const mc=$('#mcomp');if(mc&&!/EN VIVO/.test(mc.textContent))mc.textContent=mc.textContent.replace(/ · [^·]*\d{1,2}:\d{2}/,' · EN VIVO')}
+  b.innerHTML=(m.rbLive?`<div class="rbsc"><b>${esc(e.sc?e.sc[0]+' - '+e.sc[1]:'vs')}</b> <span data-rbclk="${e.id}">${esc(rbClock(e.clk))}</span></div>`:'')+rbx(m,true)}
+function rbRender(){rbStatus();if(!D)return;if(st.tab=='partidos')partidos();if(st.tab=='vivo')vivo();if(mcur)rbMatch()}
+function vivo(){const box=$('#vlist');if(!box)return;$$('#vf button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==(st.vf||'all')));
+  if(!RB.at){box.innerHTML=`<p class="mute">${RB.err?'No se pudo conectar con Rushbet ('+esc(RB.err)+'). Se reintenta cada 10 segundos.':'Conectando con Rushbet…'}</p>`;return}
+  const back=new Map();for(const lg of D?.leagues||[])for(const m of lg.matches)if(m.rbLive)back.set(m.rb.id,m);
+  const ev=RB.live.filter(e=>st.vf=='app'?back.has(e.id):true);
+  if(!ev.length){box.innerHTML=`<p class="mute">${st.vf=='app'?'Ningún partido de las ligas de la app está en vivo en Rushbet ahora.':'No hay partidos de fútbol en vivo en Rushbet en este momento.'}</p>`;return}
+  const G=new Map();for(const e of ev){if(!G.has(e.path))G.set(e.path,[]);G.get(e.path).push(e)}
+  const ord=[...G.entries()].sort((a,b)=>(b[1].some(e=>back.has(e.id))-a[1].some(e=>back.has(e.id)))||a[0].localeCompare(b[0],'es'));
+  box.innerHTML=ord.map(([g,es])=>`<div class="card" style="margin-bottom:14px"><h3>${esc(g)}</h3>${es.sort((a,b)=>a.t<b.t?-1:1).map(e=>{const m=back.get(e.id);
+    return `<div class="match"${m?` data-mid="${esc(m.id)}" role="button" tabindex="0"`:''}><span class="h">${esc(e.h)}</span><span class="sc live">${esc(e.sc?e.sc[0]+' - '+e.sc[1]:'vs')}${e.clk?`<small data-rbclk="${e.id}">${esc(rbClock(e.clk))}</small>`:''}</span><span>${esc(e.a)}</span>${rbx({rb:e,rbLive:true},true)}${m?'<span class="rbs rbtap">Toca para ver el análisis del partido</span>':''}</div>`}).join('')}</div>`).join('')}
+function rbTick(){if(document.hidden)return;rbLive();if(L)rbPre(L.id).then(r=>{if(r){rbApply();rbRender()}})}
+setInterval(rbTick,1e4);
+setInterval(()=>{if(document.hidden)return;$$('[data-rbclk]').forEach(el=>{const e=RB.byId.get(+el.dataset.rbclk);if(e?.clk)el.textContent=rbClock(e.clk)});rbStatus()},1e3);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)rbTick()});addEventListener('online',rbTick);
+$('#vf').addEventListener('click',e=>{const b=e.target.closest('button');if(b){st.vf=b.dataset.v;vivo();rbStatus();save()}});
+rbTick();
+
+function setTab(t){if(t=='ia'&&$('#tabia').hidden)t='tabla';st.tab=t;if(t=='hist')histTab();if(t=='vivo')vivo();$$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t==t));$$('main section').forEach(s=>s.hidden=s.id!='v-'+t);save()}
 
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setLeague(+b.dataset.i)});
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.t)});
