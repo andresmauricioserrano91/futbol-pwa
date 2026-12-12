@@ -18,21 +18,24 @@ async function ingestLeague(lg: { id: number; slug: string }) {
   if (!m) throw new Error("sin __NEXT_DATA__");
   const pp = JSON.parse(m[1]).props.pageProps;
   const td = pp.table?.[0]?.data || {};
-  const tbl = td.table || td.tables?.[0]?.table || {};
+  // ligas con varias tablas (grupos, hexagonales, descenso): se unen; cada equipo queda en la primera tabla donde aparece
+  const groups: { name: string | null; t: any }[] = td.table ? [{ name: null, t: td.table }] : (td.tables || []).map((x: any) => ({ name: x.leagueName || null, t: x.table || {} }));
+  const tbl = groups[0]?.t || {};
   const teams = new Map<number, any>();
-  for (const r of tbl.all || []) teams.set(r.id, { id: r.id, name: r.name, short_name: r.shortName || r.name });
+  for (const g of groups) for (const r of g.t.all || []) if (!teams.has(r.id)) teams.set(r.id, { id: r.id, name: r.name, short_name: r.shortName || r.name });
   const fx = pp.fixtures?.allMatches || [];
   for (const x of fx) for (const s of [x.home, x.away]) if (!teams.has(+s.id)) teams.set(+s.id, { id: +s.id, name: s.name, short_name: s.shortName || s.name });
   await up("teams", [...teams.values()], "id");
   await sb.from("leagues").update({ name: pp.details.name, country: pp.details.country, season: pp.details.selectedSeason, color: pp.details.leagueColor,
     legend: (td.legend || []).map((x: any) => ({ t: x.title, c: x.color })), updated_at: new Date().toISOString() }).eq("id", lg.id);
-  const st: any[] = [];
-  for (const v of ["all", "home", "away"]) (tbl[v] || []).forEach((r: any, i: number) => {
+  const st: any[] = [], seen = new Set<string>();
+  groups.forEach((G, gi) => { for (const v of ["all", "home", "away"]) (G.t[v] || []).forEach((r: any, i: number) => {
+    const k = `${r.id}:${v}`; if (seen.has(k)) return; seen.add(k);
     const g = gs(r.scoresStr) || [0, 0];
-    st.push({ league_id: lg.id, team_id: r.id, view: v, pos: i + 1, played: r.played, w: r.wins, d: r.draws, l: r.losses, gf: g[0], ga: g[1], pts: r.pts, qual_color: r.qualColor || null });
-  });
+    st.push({ league_id: lg.id, team_id: r.id, view: v, pos: i + 1, played: r.played, w: r.wins, d: r.draws, l: r.losses, gf: g[0], ga: g[1], pts: r.pts, qual_color: r.qualColor || null, grp: groups.length > 1 ? G.name : null, gi });
+  }); });
   await up("standings", st, "league_id,team_id,view");
-  await up("xg_table", (tbl.xg || []).map((r: any) => ({ league_id: lg.id, team_id: r.id, xg: r.xg, xga: r.xgConceded, xpts: r.xPoints, xpos: r.xPosition })), "league_id,team_id");
+  await up("xg_table", groups.flatMap((G) => G.t.xg || []).filter((r: any, i: number, a: any[]) => a.findIndex((x: any) => x.id === r.id) === i).map((r: any) => ({ league_id: lg.id, team_id: r.id, xg: r.xg, xga: r.xgConceded, xpts: r.xPoints, xpos: r.xPosition })), "league_id,team_id");
   await up("matches", fx.map((x: any) => {
     const s = x.status, g = gs(s.scoreStr);
     const status = s.cancelled ? "cancelled" : s.finished ? "finished" : s.started ? "live" : "scheduled";

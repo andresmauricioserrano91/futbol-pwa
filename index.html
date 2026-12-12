@@ -186,7 +186,7 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 {
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const ES={'Premier League':'Premier League','LaLiga':'LaLiga','Serie A':'Serie A','Bundesliga':'Bundesliga','Ligue 1':'Ligue 1','Champions League':'Champions League','Série A':'Brasileirão','Liga Profesional':'Liga Argentina','Primera A':'Liga BetPlay','Liga de Primera':'Liga de Chile'};
+const ES={'Premier League':'Premier League','LaLiga':'LaLiga','Serie A':'Serie A','Bundesliga':'Bundesliga','Ligue 1':'Ligue 1','Champions League':'Champions League','Série A':'Brasileirão','Liga Profesional':'Liga Argentina','Primera A':'Liga BetPlay','Liga de Primera':'Liga de Chile',246:'LigaPro Ecuador',131:'Liga 1 Perú'};
 const PH={'Top scorer':'Goleadores','Assists':'Asistencias','Goals + Assists':'Goles + asistencias','FotMob rating':'Calificación FotMob','Expected goals (xG)':'Goles esperados (xG)','Expected assist (xA)':'Asistencias esperadas (xA)','Chances created':'Ocasiones creadas','Clean sheets':'Vallas invictas','Goals prevented':'Goles evitados (porteros)','Yellow cards':'Tarjetas amarillas','Goals per match':'Goles por partido','Goals conceded per match':'Goles recibidos por partido','Average possession':'Posesión media (%)','Expected goals':'Goles esperados (xG)','xG conceded':'xG concedido','Shots on target per match':'Remates al arco por partido','Big chances':'Ocasiones claras'};
 const LEG={'Champions League':'Champions League','Europa League':'Europa League','Conference League':'Conference League','Relegation':'Descenso','Relegation playoff':'Repechaje de descenso','Promotion':'Ascenso','Playoff':'Playoff','Round of 16':'Octavos','Knockout round playoffs':'Playoff de eliminación'};
 const COLS=['#ffffff','#ff4f2e','#ffd23f','#5ec8ff','#b8f28a'];
@@ -202,11 +202,12 @@ const SB='https://iuormcgavibmuwwbouiw.supabase.co/rest/v1/',KEY='sb_publishable
 const ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml1b3JtY2dhdmlibXV3d2JvdWl3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcwMjkzMjMsImV4cCI6MjExMjYwNTMyM30.CkfwMi3g6cpV9VkBdTpyHYa3WciDbAPNsimaJc1aK8E',FN='https://iuormcgavibmuwwbouiw.supabase.co/functions/v1/';
 const q=t=>fetch(SB+t,{headers:{apikey:KEY}}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
 async function loadSB(){
-  const [lgs,tms,std,xgs,lds]=await Promise.all([q('leagues?select=*&active=eq.true&order=id'),q('teams?select=id,name,short_name'),q('standings?select=*&order=league_id,view,pos&limit=5000'),q('xg_table?select=*&limit=5000'),q('leaders?select=*&order=rank&limit=5000')]);
+  const [lgs,tms,std,xgs,lds]=await Promise.all([q('leagues?select=*&active=eq.true&order=id'),q('teams?select=id,name,short_name'),q('standings?select=*&order=league_id,view,gi,pos&limit=5000'),q('xg_table?select=*&limit=5000'),q('leaders?select=*&order=rank&limit=5000')]);
   const TM=new Map(tms.map(t=>[t.id,t])),order=[47,87,55,54,53,42];
   lgs.sort((a,b)=>(order.indexOf(a.id)+99)%99-(order.indexOf(b.id)+99)%99);
   const per=await Promise.all(lgs.map(l=>Promise.all([q(`matches?select=*&league_id=eq.${l.id}&order=utc_time&limit=1000`),q(`predictions?select=*,matches!inner(league_id)&matches.league_id=eq.${l.id}&order=created_at.desc&limit=2000`),q(`match_context?select=*,matches!inner(league_id)&matches.league_id=eq.${l.id}`)])));
-  const row=r=>{const t=TM.get(r.team_id)||{};return{id:r.team_id,n:t.short_name,f:t.name,p:r.played,w:r.w,d:r.d,l:r.l,s:r.gf+'-'+r.ga,gd:r.gf-r.ga,pts:r.pts,c:r.qual_color}};
+  window.grpES=g=>g.replace(/^Group /,'Grupo ').replace('Championship Round','Cuadrangular final').replace('Relegation Round','Descenso').replace('Regular Season','Fase regular');
+  const row=r=>{const t=TM.get(r.team_id)||{};return{id:r.team_id,n:t.short_name,f:t.name,p:r.played,w:r.w,d:r.d,l:r.l,s:r.gf+'-'+r.ga,gd:r.gf-r.ga,pts:r.pts,c:r.qual_color,g:r.grp,pos:r.pos}};
   const lead=(id,k)=>{const g={};for(const x of lds.filter(x=>x.league_id==id&&x.kind==k))(g[x.stat]??=[]).push({n:x.name,t:k=='players'?x.team:null,v:+x.value});return Object.entries(g).map(([h,top])=>({h,top}))};
   return{updated:lgs.reduce((m,l)=>l.updated_at>m?l.updated_at:m,''),leagues:lgs.map((l,i)=>{const [ms,pr,cx]=per[i];return{id:l.id,name:l.name,country:l.country,season:l.season,color:l.color,legend:l.legend||[],
     table:{all:std.filter(r=>r.league_id==l.id&&r.view=='all').map(row),home:std.filter(r=>r.league_id==l.id&&r.view=='home').map(row),away:std.filter(r=>r.league_id==l.id&&r.view=='away').map(row),
@@ -216,7 +217,7 @@ async function loadSB(){
 function boot(d){D=d;if(!D.leagues[st.lg])st.lg=0;
   const u=new Date(D.updated).toLocaleString('es',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
   $('#upd').textContent='Actualizado: '+u;$('#upd2').textContent=u;
-  $('#chips').innerHTML=D.leagues.map((l,i)=>`<button data-i="${i}">${esc(ES[l.name]||l.name)}</button>`).join('');
+  $('#chips').innerHTML=D.leagues.map((l,i)=>`<button data-i="${i}">${esc(ES[l.id]||ES[l.name]||l.name)}</button>`).join('');
   setLeague(st.lg,true);setTab(st.tab);}
 loadSB().then(boot).catch(()=>fetch('data.json',{cache:'no-cache'}).then(r=>r.json()).then(boot)).catch(()=>{$('#upd').textContent='No se pudieron cargar los datos.'});
 // refresco: cada minuto si hay partidos en vivo, si no cada 10
@@ -225,7 +226,7 @@ setInterval(()=>{if(!D||document.hidden)return;const live=D.leagues.some(l=>l.ma
 
 function setLeague(i,first){st.lg=i;L=D.leagues[i];
   $$('#chips button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.i==i));
-  $('#lname').textContent=L.name;
+  $('#lname').textContent=ES[L.id]||L.name;
   const ids=L.table.all.map(r=>r.id);
   if(!first||!ids.includes(+st.team))st.team=ids[0];
   if(!first||!ids.includes(+st.pa))st.pa=ids[0];
@@ -274,7 +275,7 @@ function tabla(){const v=st.tv;$$('#tview button').forEach(b=>b.setAttribute('ar
       return `<tr class="click" data-id="${x.id}"><td class="pos">${x.xpos}</td><td><b>${esc(r.n)}</b> <span class="mute">real ${all.indexOf(r)+1}º</span></td><td>${x.xg}</td><td>${x.xga}</td><td class="hide-s">${(x.xg-x.xga).toFixed(1)}</td><td>${x.xpts}</td><td><b>${r.pts}</b></td><td style="color:${d>=0?'var(--win)':'var(--loss)'}">${d>0?'+':''}${d.toFixed(1)}</td></tr>`}).join('');
     head='<tr><th>#</th><th>Equipo</th><th>xG</th><th>xGC</th><th class="hide-s">Dif.</th><th>xPts</th><th>Pts</th><th>±</th></tr>';
     $('#tnote').textContent='xG: goles esperados a favor. xGC: en contra. xPts: puntos que “merecía” por la calidad de sus ocasiones. ± positivo = suma más puntos de los que su juego sugiere (rinde por encima, posible regresión).';
-  }else{const T=L.table[v];rows=T.map((r,i)=>`<tr class="click" data-id="${r.id}"><td class="pos" style="border-left-color:${v=='all'&&r.c?esc(r.c):'transparent'}">${i+1}</td><td><b>${esc(r.n)}</b></td><td>${r.p}</td><td class="hide-s">${r.w}</td><td class="hide-s">${r.d}</td><td class="hide-s">${r.l}</td><td>${esc(r.s)}</td><td>${r.gd>0?'+':''}${r.gd}</td><td><b>${r.pts}</b></td><td class="hide-s">${v=='all'?formHTML((H[r.id]||[]).slice(-5)):''}</td></tr>`).join('');
+  }else{const T=L.table[v];rows=T.map((r,i)=>`${r.g&&r.g!==T[i-1]?.g?`<tr><td colspan="10" style="padding-top:14px"><b>${esc(grpES(r.g))}</b></td></tr>`:''}<tr class="click" data-id="${r.id}"><td class="pos" style="border-left-color:${v=='all'&&r.c?esc(r.c):'transparent'}">${r.g?r.pos:i+1}</td><td><b>${esc(r.n)}</b></td><td>${r.p}</td><td class="hide-s">${r.w}</td><td class="hide-s">${r.d}</td><td class="hide-s">${r.l}</td><td>${esc(r.s)}</td><td>${r.gd>0?'+':''}${r.gd}</td><td><b>${r.pts}</b></td><td class="hide-s">${v=='all'?formHTML((H[r.id]||[]).slice(-5)):''}</td></tr>`).join('');
     head=`<tr><th>#</th><th>Equipo</th><th>PJ</th><th class="hide-s">G</th><th class="hide-s">E</th><th class="hide-s">P</th><th>Goles</th><th>Dif</th><th>Pts</th><th class="hide-s">${v=='all'?'Forma':''}</th></tr>`;
     $('#tnote').textContent='Toca un equipo para ver su ficha.';}
   $('#ttab').innerHTML='<thead>'+head+'</thead><tbody>'+rows+'</tbody>';
