@@ -6,7 +6,8 @@ const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 const KEY = Deno.env.get("ODDS_API_KEY");
 const SPORT: Record<number, string> = { 47: "soccer_epl", 87: "soccer_spain_la_liga", 55: "soccer_italy_serie_a", 54: "soccer_germany_bundesliga",
   53: "soccer_france_ligue_one", 42: "soccer_uefa_champs_league",
-  73: "soccer_uefa_europa_league", 112: "soccer_argentina_primera_division", 268: "soccer_brazil_campeonato", 230: "soccer_mexico_ligamx", 130: "soccer_usa_mls" };
+  73: "soccer_uefa_europa_league", 112: "soccer_argentina_primera_division", 268: "soccer_brazil_campeonato", 230: "soccer_mexico_ligamx", 130: "soccer_usa_mls",
+  273: "soccer_chile_campeonato", 45: "soccer_conmebol_copa_libertadores" };
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/\b(fc|cf|ac|as|ss|sc|afc|cd|rc|rcd|ud|sd|ca|club|de|del|la|1\.|calcio|olympique|stade|sport|sporting|vfb|vfl|tsg|borussia|real)\b/g, " ")
   .replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2);
