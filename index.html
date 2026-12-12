@@ -157,8 +157,8 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 <p class="mute" id="tnote"></p>
 </section>
 <section id="v-vivo" hidden>
-<div class="row" style="justify-content:space-between"><div class="seg" id="vf"><button data-v="all" aria-pressed="true">Todos</button><button data-v="app">Ligas de la app</button></div><span class="mute" id="vst"></span></div>
-<p class="mute" style="margin-top:-4px">Marcador, reloj, córners, tarjetas y cuotas 1X2 de Rushbet, sincronizados cada 10 segundos mientras la app está abierta.</p>
+<div class="row"><span class="mute" id="vst"></span></div>
+<p class="mute" style="margin-top:-4px">Partidos en vivo de las ligas de la app: marcador, reloj, córners, tarjetas y cuotas 1X2 de Rushbet, sincronizados cada 10 segundos mientras la app está abierta.</p>
 <div id="vlist"><p class="mute">Conectando con Rushbet…</p></div>
 </section>
 <section id="v-partidos" hidden>
@@ -524,6 +524,7 @@ const RBP={47:'england/premier_league/all',87:'spain/la_liga/all',55:'italy/seri
   42:'champions_league/all/all',73:'europa_league/all/all',45:'copa_libertadores/all/all',112:'argentina/liga_profesional_argentina/all',130:'usa/mls/all',
   131:'peru/liga_1/all',230:'mexico/liga_mx/all',246:'ecuador/liga_pro/all',268:'brazil/brasileirao_serie_a/all',273:'chile/primera_chile/all',
   274:'colombia/liga_betplay_dimayor/all',9490:'colombia/copa_betplay_dimayor/all'};
+const RBK=Object.values(RBP).map(p=>p.replace(/(\/all)+$/,'')),rbIn=e=>RBK.some(k=>e.pk==k||e.pk.startsWith(k+'/'));
 const rbN=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
   .replace(/\b(fc|cf|ac|as|ss|sc|afc|cd|rc|rcd|ud|sd|ca|club|de|del|la|calcio|olympique|stade|sport|sporting|vfb|vfl|tsg|borussia|real)\b/g,' ')
   .replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(w=>w.length>2);
@@ -531,7 +532,7 @@ const rbSim=(a,b)=>{const A=rbN(a),B=rbN(b);if(!A.length||!B.length)return 0;ret
 function rbParse(x){const e=x.event,l=x.liveData||{},s=l.score,c=l.matchClock,f=l.statistics?.football;
   const o=[x.mainBetOffer,...(x.betOffers||[])].find(b=>b&&b.betOfferType?.id==2);
   const odds=o?Object.fromEntries((o.outcomes||[]).map(u=>[u.label,u.status=='OPEN'&&u.odds?u.odds/1000:null])):null;
-  return{id:e.id,h:e.homeName,a:e.awayName,t:e.start,state:e.state,path:(e.path||[]).slice(1).map(p=>p.name).join(' · ')||e.group,
+  return{id:e.id,pk:(e.path||[]).slice(1).map(p=>p.termKey).join('/'),h:e.homeName,a:e.awayName,t:e.start,state:e.state,path:(e.path||[]).slice(1).map(p=>p.name).join(' · ')||e.group,
     sc:s?[s.home,s.away]:null,clk:c?{m:c.minute,s:c.second,run:c.running,per:c.period,pid:c.periodId,at:Date.now()}:null,
     st:f&&f.home&&f.away?f:null,odds,women:/\((F|W)\)/.test(e.name+' '+(e.englishName||''))}}
 function rbClock(c){if(!c)return'';const p2=n=>String(n).padStart(2,'0');
@@ -564,17 +565,17 @@ function rbx(m,link){const e=m.rb;if(!e)return'';const o=e.odds,S=m.rbLive?e.st:
   return od||sx||lk?`<span class="rbx"><span class="rbl">Rushbet</span>${od}${sus}${sx}${lk}</span>`:''}
 function rbAgo(){if(!RB.at)return RB.err?'Rushbet: '+RB.err:'Conectando con Rushbet…';const s=Math.round((Date.now()-RB.at)/1000);
   return (RB.err?'Rushbet: reintentando · ':'Rushbet en vivo · ')+(s<5?'ahora':'hace '+(s<60?s+' s':Math.round(s/60)+' min'))}
-function rbStatus(){const n=RB.live.length,c=$('#vcnt');if(c){c.textContent=RB.at?n:'';c.hidden=!RB.at}
+function rbStatus(){const n=RB.live.filter(rbIn).length,c=$('#vcnt');if(c){c.textContent=RB.at?n:'';c.hidden=!RB.at}
   const s=$('#rbst');if(s){s.textContent=rbAgo();s.className=RB.err?'err':RB.at?'ok':''}const v=$('#vst');if(v)v.textContent=rbAgo()}
 function rbMatch(){const b=$('#mrb');if(!b)return;let m=null;if(mcur&&D)for(const lg of D.leagues){m=lg.matches.find(x=>String(x.id)==mcur);if(m)break}
   if(!m?.rb){b.innerHTML='';return}const e=m.rb;if(m.rbLive){const sb=$('#mscore b');if(sb&&e.sc)sb.textContent=e.sc[0]+' - '+e.sc[1];const mc=$('#mcomp');if(mc&&!/EN VIVO/.test(mc.textContent))mc.textContent=mc.textContent.replace(/ · [^·]*\d{1,2}:\d{2}/,' · EN VIVO')}
   b.innerHTML=(m.rbLive?`<div class="rbsc"><b>${esc(e.sc?e.sc[0]+' - '+e.sc[1]:'vs')}</b> <span data-rbclk="${e.id}">${esc(rbClock(e.clk))}</span></div>`:'')+rbx(m,true)}
 function rbRender(){rbStatus();if(!D)return;if(st.tab=='partidos')partidos();if(st.tab=='vivo')vivo();if(mcur)rbMatch()}
-function vivo(){const box=$('#vlist');if(!box)return;$$('#vf button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==(st.vf||'all')));
+function vivo(){const box=$('#vlist');if(!box)return;
   if(!RB.at){box.innerHTML=`<p class="mute">${RB.err?'No se pudo conectar con Rushbet ('+esc(RB.err)+'). Se reintenta cada 10 segundos.':'Conectando con Rushbet…'}</p>`;return}
   const back=new Map();for(const lg of D?.leagues||[])for(const m of lg.matches)if(m.rbLive)back.set(m.rb.id,m);
-  const ev=RB.live.filter(e=>st.vf=='app'?back.has(e.id):true);
-  if(!ev.length){box.innerHTML=`<p class="mute">${st.vf=='app'?'Ningún partido de las ligas de la app está en vivo en Rushbet ahora.':'No hay partidos de fútbol en vivo en Rushbet en este momento.'}</p>`;return}
+  const ev=RB.live.filter(rbIn);
+  if(!ev.length){box.innerHTML=`<p class="mute">Ningún partido de las ligas de la app está en vivo en Rushbet ahora.</p>`;return}
   const G=new Map();for(const e of ev){if(!G.has(e.path))G.set(e.path,[]);G.get(e.path).push(e)}
   const ord=[...G.entries()].sort((a,b)=>(b[1].some(e=>back.has(e.id))-a[1].some(e=>back.has(e.id)))||a[0].localeCompare(b[0],'es'));
   box.innerHTML=ord.map(([g,es])=>`<div class="card" style="margin-bottom:14px"><h3>${esc(g)}</h3>${es.sort((a,b)=>a.t<b.t?-1:1).map(e=>{const m=back.get(e.id);
@@ -583,7 +584,6 @@ function rbTick(){if(document.hidden)return;rbLive();if(L)rbPre(L.id).then(r=>{i
 setInterval(rbTick,1e4);
 setInterval(()=>{if(document.hidden)return;$$('[data-rbclk]').forEach(el=>{const e=RB.byId.get(+el.dataset.rbclk);if(e?.clk)el.textContent=rbClock(e.clk)});rbStatus()},1e3);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)rbTick()});addEventListener('online',rbTick);
-$('#vf').addEventListener('click',e=>{const b=e.target.closest('button');if(b){st.vf=b.dataset.v;vivo();rbStatus();save()}});
 rbTick();
 
 function setTab(t){if(t=='ia'&&$('#tabia').hidden)t='tabla';st.tab=t;if(t=='hist')histTab();if(t=='vivo')vivo();$$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t==t));$$('main section').forEach(s=>s.hidden=s.id!='v-'+t);save()}
