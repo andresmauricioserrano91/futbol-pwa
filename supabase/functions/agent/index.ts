@@ -1,0 +1,225 @@
+// Agente de IA con Gemini + búsqueda en Google.
+// POST {mode:"predict"}            -> analiza partidos de las próximas 48 h y guarda predicción 'gemini'
+// POST {mode:"chat", question, league_id} -> responde preguntas con datos de la base + web
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const KEY = Deno.env.get("GEMINI_API_KEY")!;
+const MODELS = ["gemini-flash-latest", "gemini-flash-lite-latest"];
+// La búsqueda integrada de Gemini requiere facturación activa en Google AI Studio: actívala con el secreto GEMINI_SEARCH=1
+const SEARCH = Deno.env.get("GEMINI_SEARCH") === "1";
+const TODAY = () => `Fecha y hora actual: ${new Date().toISOString().slice(0, 16)} UTC. Los datos son reales y de la temporada en curso; no los trates como simulación.`;
+
+// Noticias recientes desde Google News RSS (gratis, sin clave)
+async function news(team: string, extra = "lesión OR lesionado OR baja OR alineación OR injury OR lineup") {
+  try {
+    const q = encodeURIComponent(`"${team}" (${extra}) when:7d`);
+    const xml = await (await fetch(`https://news.google.com/rss/search?q=${q}&hl=es-419&gl=US&ceid=US:es-419`, { signal: AbortSignal.timeout(8000) })).text();
+    const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 8).map((m) => {
+      const g = (t: string) => (new RegExp(`<${t}>([\\s\\S]*?)<\/${t}>`).exec(m[1])?.[1] || "").replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+      return { title: g("title"), uri: g("link"), date: g("pubDate").slice(0, 16) };
+    });
+    return items.filter((i) => i.title);
+  } catch { return []; }
+}
+const newsTxt = (team: string, ns: any[]) => `${team}:\n` + (ns.map((n) => `- ${n.date} | ${n.title}`).join("\n") || "- sin noticias recientes");
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type" };
+
+async function gemini(prompt: string, search = true) {
+  let last = "", searchErr = "";
+  for (const useSearch of search && SEARCH ? [true, false] : [false]) for (const model of MODELS) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${KEY}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], ...(useSearch ? { tools: [{ google_search: {} }] } : {}),
+        generationConfig: { temperature: 0.3 } }),
+    });
+    if (!r.ok) { last = `${model}${useSearch ? "+search" : ""}: ${r.status} ${(await r.text()).slice(0, 160)}`; if (useSearch) searchErr += last + " | "; continue; }
+    const j = await r.json(), c = j.candidates?.[0];
+    const text = (c?.content?.parts || []).map((p: any) => p.text || "").join("");
+    const sources = (c?.groundingMetadata?.groundingChunks || []).map((g: any) => g.web).filter(Boolean).map((w: any) => ({ title: w.title, uri: w.uri })).slice(0, 8);
+    if (text) return { text, sources, model, searched: useSearch, searchErr };
+  }
+  throw new Error("Gemini no respondió: " + last);
+}
+
+async function teamBlock(leagueId: number, teamId: number, name: string) {
+  const [{ data: st }, { data: xg }, { data: ms }] = await Promise.all([
+    sb.from("standings").select("view,pos,played,w,d,l,gf,ga,pts").eq("league_id", leagueId).eq("team_id", teamId),
+    sb.from("xg_table").select("xg,xga,xpts,xpos").eq("league_id", leagueId).eq("team_id", teamId).maybeSingle(),
+    sb.from("matches").select("home_id,away_id,home_goals,away_goals,utc_time").eq("league_id", leagueId).eq("status", "finished")
+      .or(`home_id.eq.${teamId},away_id.eq.${teamId}`).order("utc_time", { ascending: false }).limit(6),
+  ]);
+  const v = (k: string) => { const r = (st || []).find((x) => x.view === k); return r ? `${r.pos}º, ${r.played} PJ, ${r.w}G-${r.d}E-${r.l}P, goles ${r.gf}-${r.ga}, ${r.pts} pts` : "s/d"; };
+  const ids = new Set((ms || []).flatMap((m) => [m.home_id, m.away_id]));
+  const { data: tn } = await sb.from("teams").select("id,short_name").in("id", [...ids]);
+  const N = new Map((tn || []).map((t) => [t.id, t.short_name]));
+  const last = (ms || []).map((m) => `${N.get(m.home_id)} ${m.home_goals}-${m.away_goals} ${N.get(m.away_id)}`).join("; ");
+  return `${name}: general ${v("all")} | local ${v("home")} | visita ${v("away")} | xG ${xg?.xg ?? "?"} a favor, ${xg?.xga ?? "?"} en contra, xPts ${xg?.xpts ?? "?"} (posición xG ${xg?.xpos ?? "?"}) | últimos: ${last}`;
+}
+
+const MK: Record<string, string> = { goals: "Goles totales", btts: "Ambos marcan", shots: "Remates totales", sot: "Remates a puerta totales", corners: "Corners totales", corners_home: "Corners local", corners_away: "Corners visitante", cards: "Tarjetas amarillas totales" };
+const pct = (v: any) => `${Math.round(+v * 100)}%`;
+async function statsBlock(matchId: number, home: string, away: string, phase = "pre") {
+  const [{ data: c }, { data: mk }, { data: mt }] = await Promise.all([
+    sb.from("match_context").select("preview,h2h,insights").eq("match_id", matchId).maybeSingle(),
+    sb.from("market_preds").select("market,line,prob,expected").eq("match_id", matchId).eq("phase", phase).order("market").order("line"),
+    sb.from("matches").select("referee").eq("id", matchId).maybeSingle(),
+  ]);
+  const out: string[] = [], pv: any = c?.preview;
+  const prof = (n: string, t: any, cond: string) => t ? `${n} (${cond}, ${t.n} partidos): ${t.shots} remates/partido (${t.sot} a puerta, precisión ${t.shots ? Math.round(t.sot / t.shots * 100) : "?"}%), concede ${t.shots_c} remates (${t.sot_c} a puerta); corners ${t.corners} a favor y ${t.corners_c} en contra; ${t.yellows} amarillas y ${t.fouls} faltas por partido.` : `${n}: sin estadísticas por partido aún.`;
+  if (pv) { out.push(prof(home, pv.home, "en casa"), prof(away, pv.away, "fuera"));
+    if (pv.exp) out.push(`Esperado por el modelo: remates ${pv.exp.shots_home}-${pv.exp.shots_away}, a puerta ${pv.exp.sot_home}-${pv.exp.sot_away}, corners ${pv.exp.corners_home}-${pv.exp.corners_away}, amarillas totales ${pv.exp.cards}.`); }
+  const ref = mt?.referee || pv?.referee;
+  if (ref) out.push(`Árbitro: ${ref}${pv?.ref ? ` — ${pv.ref.n} partidos esta temporada en la base, ${pv.ref.cards} amarillas y ${pv.ref.fouls} faltas por partido.` : " (sin historial en la base)."}`);
+  const h = c?.h2h;
+  if (h?.summary) out.push(`Historial cara a cara: ${h.teams?.[0]} ${h.summary[0]} victorias, ${h.summary[1]} empates, ${h.teams?.[1]} ${h.summary[2]} victorias. Últimos: ${(h.matches || []).slice(0, 6).map((x: any) => `${x.date} ${x.home} ${x.score} ${x.away}`).join("; ")}`);
+  if (c?.insights?.length) out.push(`Datos destacados (en inglés, tradúcelos): ${c.insights.join(" | ")}`);
+  if (mk?.length) out.push(`PROBABILIDADES DEL MODELO POR MERCADO (${phase === "live" ? "en vivo" : "previa"}): ` + mk.map((x) => x.market === "btts" ? `${MK.btts} ${pct(x.prob)}` : `${MK[x.market] || x.market} más de ${x.line}: ${pct(x.prob)}`).join("; ") +
+    `. Valores esperados: ${[...new Map(mk.filter((x) => x.expected != null).map((x) => [x.market, `${MK[x.market] || x.market} ${x.expected}`])).values()].join(", ")}.`);
+  return out.join("\n");
+}
+
+function parseJSON(t: string) {
+  const m = /```json\s*([\s\S]*?)```/.exec(t) || /(\{[\s\S]*\})/.exec(t);
+  return m ? JSON.parse(m[1]) : null;
+}
+
+async function predict() {
+  const now = new Date(), h48 = new Date(Date.now() + 48 * 3600e3);
+  const { data: ms } = await sb.from("matches").select("id,league_id,home_id,away_id,utc_time,leagues(name),home:teams!matches_home_id_fkey(name),away:teams!matches_away_id_fkey(name)")
+    .eq("status", "scheduled").gte("utc_time", now.toISOString()).lte("utc_time", h48.toISOString()).order("utc_time").limit(60);
+  const { data: done } = await sb.from("predictions").select("match_id,created_at").eq("model", "gemini").in("match_id", (ms || []).map((m) => m.id));
+  const fresh = new Map((done || []).map((d) => [d.match_id, +new Date(d.created_at)]));
+  // repetir si la última tiene más de 20 h (así se analiza ~2 veces: el día antes y cerca del inicio)
+  const todo = (ms || []).filter((m) => !fresh.has(m.id) || Date.now() - fresh.get(m.id)! > 20 * 3600e3).slice(0, 4);
+  const out: any[] = [];
+  for (const m of todo as any[]) {
+    try {
+      const { data: po } = await sb.from("predictions").select("p_home,p_draw,p_away,exp_home,exp_away").eq("match_id", m.id).eq("model", "poisson").maybeSingle();
+      const { data: h2h } = await sb.from("matches").select("home_id,home_goals,away_goals,utc_time").eq("status", "finished")
+        .or(`and(home_id.eq.${m.home_id},away_id.eq.${m.away_id}),and(home_id.eq.${m.away_id},away_id.eq.${m.home_id})`);
+      const ctx = [await teamBlock(m.league_id, m.home_id, m.home.name), await teamBlock(m.league_id, m.away_id, m.away.name)].join("\n");
+      const [nh, na] = await Promise.all([news(m.home.name), news(m.away.name)]);
+      const prompt = `${TODAY()}
+Eres un analista profesional de fútbol que predice resultados. Partido: ${m.home.name} (local) vs ${m.away.name} (visitante), ${m.leagues.name}, ${m.utc_time} UTC.
+DATOS DE LA BASE (temporada actual):
+${ctx}
+Cara a cara esta temporada: ${(h2h || []).map((x) => `${x.home_id === m.home_id ? m.home.name : m.away.name} local ${x.home_goals}-${x.away_goals}`).join("; ") || "ninguno"}
+${await statsBlock(m.id, m.home.name, m.away.name)}
+Modelo estadístico Poisson+xG: local ${po?.p_home ?? "?"}, empate ${po?.p_draw ?? "?"}, visita ${po?.p_away ?? "?"}, goles esperados ${po?.exp_home ?? "?"}-${po?.exp_away ?? "?"}.
+
+NOTICIAS DE LOS ÚLTIMOS 7 DÍAS (titulares de Google News):
+${newsTxt(m.home.name, nh)}
+${newsTxt(m.away.name, na)}
+
+${SEARCH ? "Además, busca en la web lesionados, suspendidos, alineaciones probables y cuotas de este partido. " : ""}Extrae de las noticias solo bajas y datos que aparezcan explícitamente; no inventes jugadores ni cuotas (deja "injuries" vacío y "odds" en 0 si no hay datos). Combina todo con los datos y el modelo; ajusta el modelo solo cuando la información lo justifique.
+Responde SOLO con un bloque \`\`\`json con este formato:
+{"p_home":0.00,"p_draw":0.00,"p_away":0.00,"exp_home":0.0,"exp_away":0.0,"p_over25":0.00,"p_btts":0.00,"pick":"home|draw|away","score":"2-1","confidence":0.00,
+"injuries":[{"team":"","player":"","status":""}],"odds":{"home":0.0,"draw":0.0,"away":0.0,"bookmaker":""},
+"reasoning":"4 a 6 viñetas cortas en español que empiecen con • y citen datos concretos",
+"preview":"previa narrada de 120 a 180 palabras, como un analista de televisión: compara remates, precisión, goles y xG por condición de local/visitante, corners, disciplina y árbitro, historial y forma reciente, y termina con tu estimación 1X2",
+"picks":[{"market":"Goles totales","selection":"Más de 2.5","prob":0.00,"why":"dato concreto que lo respalda"}]}
+En "picks" da de 3 a 5 sugerencias en distintos mercados (goles, ambos marcan, remates, corners, tarjetas, 1X2), con la probabilidad del modelo ajustada por tu análisis; prioriza las de mayor probabilidad y respaldo en datos.
+Las probabilidades suman 1. confidence (0 a 1) mide qué tan seguro estás del pick.`;
+      const g = await gemini(prompt);
+      if (!g.sources.length) g.sources = [...nh, ...na].slice(0, 10).map(({ title, uri }) => ({ title, uri }));
+      const j = parseJSON(g.text);
+      if (!j) throw new Error("respuesta sin JSON");
+      const s = (+j.p_home || 0) + (+j.p_draw || 0) + (+j.p_away || 0) || 1;
+      await sb.from("predictions").delete().eq("match_id", m.id).eq("model", "gemini").is("correct", null);
+      const { error } = await sb.from("predictions").insert({ match_id: m.id, model: "gemini", phase: "pre",
+        p_home: +(j.p_home / s).toFixed(4), p_draw: +(j.p_draw / s).toFixed(4), p_away: +(j.p_away / s).toFixed(4),
+        exp_home: j.exp_home, exp_away: j.exp_away, p_over25: j.p_over25, p_btts: j.p_btts, pick: j.pick, confidence: j.confidence,
+        top_scores: j.score ? [{ s: j.score }] : null, reasoning: j.reasoning });
+      if (error) throw new Error(error.message);
+      await sb.from("match_context").upsert({ match_id: m.id, summary: j.preview || j.reasoning, picks: j.picks || [], injuries: j.injuries || [], sources: g.sources, updated_at: new Date().toISOString() }, { onConflict: "match_id" });
+      if (+j.odds?.home > 1) await sb.from("odds").upsert({ match_id: m.id, source: "gemini-web", bookmaker: j.odds.bookmaker || "web", home: j.odds.home, draw: j.odds.draw, away: j.odds.away, updated_at: new Date().toISOString() });
+      out.push({ id: m.id, ok: true, model: g.model, searched: g.searched, searchErr: g.searchErr.slice(0, 600) });
+    } catch (e) { out.push({ id: m.id, ok: false, err: String(e).slice(0, 300) }); }
+  }
+  await sb.from("runs").insert({ job: "agent-predict", ok: out.every((o) => o.ok), detail: { pending: (ms || []).length, out } });
+  return { analyzed: out };
+}
+
+// ---------- comentario en vivo (cada 15 min por partido) ----------
+async function liveNotes() {
+  const { data: ms } = await sb.from("matches").select("id,home_goals,away_goals,live_minute,home:teams!matches_home_id_fkey(name),away:teams!matches_away_id_fkey(name),leagues(name),match_context(live_at,picks)").eq("status", "live").limit(20);
+  const todo = (ms || []).filter((m: any) => !m.match_context?.live_at || Date.now() - +new Date(m.match_context.live_at) > 13 * 60e3).slice(0, 4);
+  const out: any[] = [];
+  for (const m of todo as any[]) {
+    try {
+      const [{ data: st }, { data: lp }] = await Promise.all([
+        sb.from("match_stats").select("side,shots,sot,corners,yellows,reds,fouls,xg,possession,big_chances").eq("match_id", m.id),
+        sb.from("predictions").select("p_home,p_draw,p_away,exp_home,exp_away").eq("match_id", m.id).eq("model", "live").maybeSingle()]);
+      const S = (k: string) => (st || []).find((x) => x.side === k) || {} as any, H = S("home"), A = S("away");
+      const row = (n: string, a: any, b: any) => `${n}: ${a ?? "?"} - ${b ?? "?"}`;
+      const prompt = `${TODAY()}
+Eres un analista de fútbol comentando EN VIVO para apostadores informados. ${m.leagues.name}: ${m.home.name} ${m.home_goals ?? 0}-${m.away_goals ?? 0} ${m.away.name}, minuto ${m.live_minute || "?"}.
+ESTADÍSTICAS EN VIVO (local - visitante):
+${[row("xG", H.xg, A.xg), row("Remates", H.shots, A.shots), row("A puerta", H.sot, A.sot), row("Ocasiones claras", H.big_chances, A.big_chances), row("Posesión %", H.possession, A.possession), row("Corners", H.corners, A.corners), row("Amarillas", H.yellows, A.yellows), row("Rojas", H.reds, A.reds), row("Faltas", H.fouls, A.fouls)].join("\n")}
+Probabilidad final según el modelo en vivo: local ${lp ? pct(lp.p_home) : "?"}, empate ${lp ? pct(lp.p_draw) : "?"}, visita ${lp ? pct(lp.p_away) : "?"}; goles finales esperados ${lp?.exp_home ?? "?"}-${lp?.exp_away ?? "?"}.
+${await statsBlock(m.id, m.home.name, m.away.name, "live")}
+Sugerencias de la previa: ${JSON.stringify(m.match_context?.picks || [])}
+Responde SOLO con \`\`\`json {"note":"3 o 4 viñetas que empiecen con • : quién domina y por qué (xG, remates, ocasiones), cómo va cada sugerencia de la previa y qué cambió","picks":[{"market":"","selection":"","prob":0.00,"why":""}]} con 2 o 3 sugerencias en vivo basadas en las probabilidades del modelo en vivo y el ritmo del partido.`;
+      const g = await gemini(prompt, false);
+      const j = parseJSON(g.text); if (!j) throw new Error("sin JSON");
+      await sb.from("match_context").upsert({ match_id: m.id, live_note: j.note, live_picks: j.picks || [], live_at: new Date().toISOString() }, { onConflict: "match_id" });
+      out.push({ id: m.id, ok: true });
+    } catch (e) { out.push({ id: m.id, ok: false, err: String(e).slice(0, 200) }); }
+  }
+  if (out.length) await sb.from("runs").insert({ job: "agent-live", ok: out.every((o) => o.ok), detail: out });
+  return { live: out };
+}
+
+async function chat(question: string, leagueId: number) {
+  const since = new Date(Date.now() - 3600e3).toISOString();
+  const { count } = await sb.from("runs").select("id", { count: "exact", head: true }).eq("job", "agent-chat").gte("started_at", since);
+  if ((count || 0) >= 40) return { text: "Se alcanzó el límite de 40 consultas por hora. Intenta más tarde.", sources: [] };
+  const [{ data: lg }, { data: st }, { data: xg }, { data: tm }] = await Promise.all([
+    sb.from("leagues").select("name,season").eq("id", leagueId).single(),
+    sb.from("standings").select("team_id,pos,played,w,d,l,gf,ga,pts").eq("league_id", leagueId).eq("view", "all").order("pos"),
+    sb.from("xg_table").select("team_id,xg,xga,xpts").eq("league_id", leagueId),
+    sb.from("teams").select("id,name"),
+  ]);
+  const N = new Map((tm || []).map((t) => [t.id, t.name])), X = new Map((xg || []).map((x) => [x.team_id, x]));
+  const table = (st || []).map((r) => { const x: any = X.get(r.team_id) || {}; return `${r.pos}. ${N.get(r.team_id)} ${r.played}PJ ${r.w}-${r.d}-${r.l} ${r.gf}-${r.ga} ${r.pts}pts xG ${x.xg} xGC ${x.xga} xPts ${x.xpts}`; }).join("\n");
+  const { data: nx } = await sb.from("matches").select("id,home_id,away_id,utc_time").eq("league_id", leagueId).eq("status", "scheduled").order("utc_time").limit(12);
+  const { data: pr } = await sb.from("predictions").select("match_id,model,p_home,p_draw,p_away,pick").in("match_id", (nx || []).map((m) => m.id));
+  const next = (nx || []).map((m) => { const ps = (pr || []).filter((p) => p.match_id === m.id).map((p) => `${p.model}: ${Math.round(p.p_home * 100)}/${Math.round(p.p_draw * 100)}/${Math.round(p.p_away * 100)}`).join(", ");
+    return `${m.utc_time.slice(0, 10)} ${N.get(m.home_id)} vs ${N.get(m.away_id)} ${ps ? "(" + ps + ")" : ""}`; }).join("\n");
+  const { data: acc } = await sb.from("predictions").select("model,correct").not("correct", "is", null);
+  const accTxt = ["poisson", "gemini"].map((k) => { const a = (acc || []).filter((p) => p.model === k); return `${k}: ${a.filter((p) => p.correct).length}/${a.length}`; }).join(", ");
+  const ns = await news(lg?.name || "", "lesión OR injury OR baja OR previa OR preview OR pronóstico");
+  const prompt = `${TODAY()}
+Eres el agente analista de una plataforma de predicción de fútbol. Responde en español, claro y con cifras, en viñetas cortas. Usa los datos de la base y las noticias; ${SEARCH ? "busca en la web lo que falte. " : "no inventes datos que no estén aquí. "}Si algo es incierto, dilo.
+NOTICIAS RECIENTES RELACIONADAS:
+${ns.map((n) => `- ${n.date} | ${n.title}`).join("\n") || "- ninguna"}
+Liga: ${lg?.name} ${lg?.season}
+TABLA:
+${table}
+PRÓXIMOS PARTIDOS (prob. local/empate/visita %):
+${next}
+ACIERTOS HISTÓRICOS DE LOS MODELOS: ${accTxt}
+
+Pregunta del usuario: ${question}`;
+  const g = await gemini(prompt);
+  if (!g.sources.length) g.sources = ns.slice(0, 6).map(({ title, uri }) => ({ title, uri }));
+  await sb.from("runs").insert({ job: "agent-chat", ok: true, detail: { q: question.slice(0, 200), model: g.model } });
+  return { text: g.text, sources: g.sources, model: g.model, searched: g.searched, searchErr: g.searchErr.slice(0, 600) };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  try {
+    const b = await req.json().catch(() => ({}));
+    if (b.mode === "chat") {
+      const q = String(b.question || "").slice(0, 1000).trim();
+      if (!q) return Response.json({ error: "pregunta vacía" }, { status: 400, headers: cors });
+      return Response.json(await chat(q, +b.league_id || 47), { headers: cors });
+    }
+    if (b.mode === "live") return Response.json(await liveNotes(), { headers: cors });
+    const { data: last } = await sb.from("runs").select("started_at").eq("job", "agent-predict").order("started_at", { ascending: false }).limit(1);
+    if (last?.[0] && Date.now() - +new Date(last[0].started_at) < 20 * 60e3) return Response.json({ skipped: "reciente" }, { headers: cors });
+    return Response.json(await predict(), { headers: cors });
+  } catch (e) { return Response.json({ error: String(e) }, { status: 500, headers: cors }); }
+});
