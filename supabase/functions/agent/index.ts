@@ -98,7 +98,7 @@ function ctxBlock(c: any, home: string, away: string) {
   }
   if (b?.odds) {
     const pc = (v: number) => Math.round(v * 100) + "%", mv = (v: number) => v ? (v > 0 ? "+" : "") + Math.round(v * 100) + "%" : "0%";
-    out.push(`MERCADO DE APUESTAS (${b.books} casas, consenso): 1 ${b.odds.home} / X ${b.odds.draw} / 2 ${b.odds.away}; prob. justa sin margen ${pc(b.fair.home)}/${pc(b.fair.draw)}/${pc(b.fair.away)}; margen de la casa ${pc(b.margin)}. Movimiento desde apertura: local ${mv(b.move.home)}, empate ${mv(b.move.draw)}, visita ${mv(b.move.away)} (cuota que baja = entra dinero a ese lado).${b.odds.over25 ? ` Más/menos 2.5 goles: ${b.odds.over25}/${b.odds.under25} (justa más de 2.5 ${pc(b.ou_fair_over)}).` : ""}${b.value?.length ? ` Ventaja del modelo vs cuota: ${b.value.map((v: any) => `${v.pick} @${v.odds} modelo ${pc(v.model_p)} vs mercado ${pc(v.fair_p ?? 0)} (+${Math.round(v.edge * 100)}%)`).join("; ")}.` : ""}${b.fav_overpriced ? " El favorito del mercado paga menos de lo que vale según el modelo (posible protección de la casa)." : ""}`);
+    out.push(`MERCADO DE APUESTAS (${b.books} casas, consenso): 1 ${b.odds.home} / X ${b.odds.draw} / 2 ${b.odds.away}; prob. justa sin margen ${pc(b.fair.home)}/${pc(b.fair.draw)}/${pc(b.fair.away)}; margen de la casa ${pc(b.margin)}. Movimiento desde apertura: local ${mv(b.move.home)}, empate ${mv(b.move.draw)}, visita ${mv(b.move.away)} (cuota que baja = entra dinero a ese lado).${b.odds.over25 ? ` Más/menos 2.5 goles: ${b.odds.over25}/${b.odds.under25} (justa más de 2.5 ${pc(b.ou_fair_over)}).` : ""}${b.value?.length ? ` Ventaja del modelo vs cuota: ${b.value.map((v: any) => `${v.pick} @${v.odds} modelo ${pc(v.model_p)} vs mercado ${pc(v.fair_p ?? 0)} (+${Math.round(v.edge * 100)}%)`).join("; ")}. Si la ventaja supera +25%, lo más probable es que el modelo tenga pocos datos: el mercado suele ser más preciso; no la recomiendes sin respaldo fuerte.` : ""}${b.fav_overpriced ? " El favorito del mercado paga menos de lo que vale según el modelo (posible protección de la casa)." : ""}`);
   } else out.push("MERCADO DE APUESTAS: sin cuotas reales cargadas; razona con el sesgo típico del público (favorito, equipo grande, más goles).");
   return out;
 }
@@ -135,6 +135,7 @@ DATOS DE LA BASE (temporada actual):
 ${ctx}
 Cara a cara esta temporada: ${(h2h || []).map((x) => `${x.home_id === m.home_id ? m.home.name : m.away.name} local ${x.home_goals}-${x.away_goals}`).join("; ") || "ninguno"}
 ${await statsBlock(m.id, m.home.name, m.away.name)}
+${(await sb.from("learning").select("value").eq("key", "summary").maybeSingle()).data?.value?.note || ""}
 Modelo estadístico Poisson+xG: local ${po?.p_home ?? "?"}, empate ${po?.p_draw ?? "?"}, visita ${po?.p_away ?? "?"}, goles esperados ${po?.exp_home ?? "?"}-${po?.exp_away ?? "?"}.
 
 NOTICIAS DE LOS ÚLTIMOS 7 DÍAS (titulares de Google News):
