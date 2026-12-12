@@ -61,7 +61,7 @@ const MK: Record<string, string> = { goals: "Goles totales", btts: "Ambos marcan
 const pct = (v: any) => `${Math.round(+v * 100)}%`;
 async function statsBlock(matchId: number, home: string, away: string, phase = "pre") {
   const [{ data: c }, { data: mk }, { data: mt }] = await Promise.all([
-    sb.from("match_context").select("preview,h2h,insights").eq("match_id", matchId).maybeSingle(),
+    sb.from("match_context").select("preview,h2h,insights,lineups,extra,bookie").eq("match_id", matchId).maybeSingle(),
     sb.from("market_preds").select("market,line,prob,expected").eq("match_id", matchId).eq("phase", phase).order("market").order("line"),
     sb.from("matches").select("referee").eq("id", matchId).maybeSingle(),
   ]);
@@ -74,9 +74,33 @@ async function statsBlock(matchId: number, home: string, away: string, phase = "
   const h = c?.h2h;
   if (h?.summary) out.push(`Historial cara a cara: ${h.teams?.[0]} ${h.summary[0]} victorias, ${h.summary[1]} empates, ${h.teams?.[1]} ${h.summary[2]} victorias. Últimos: ${(h.matches || []).slice(0, 6).map((x: any) => `${x.date} ${x.home} ${x.score} ${x.away}`).join("; ")}`);
   if (c?.insights?.length) out.push(`Datos destacados (en inglés, tradúcelos): ${c.insights.join(" | ")}`);
+  out.push(...ctxBlock(c, home, away));
   if (mk?.length) out.push(`PROBABILIDADES DEL MODELO POR MERCADO (${phase === "live" ? "en vivo" : "previa"}): ` + mk.map((x) => x.market === "btts" ? `${MK.btts} ${pct(x.prob)}` : `${MK[x.market] || x.market} más de ${x.line}: ${pct(x.prob)}`).join("; ") +
     `. Valores esperados: ${[...new Map(mk.filter((x) => x.expected != null).map((x) => [x.market, `${MK[x.market] || x.market} ${x.expected}`])).values()].join(", ")}.`);
   return out.join("\n");
+}
+
+const POS = (p: number | null) => p == null ? "" : p === 11 ? "POR" : p < 40 ? "DEF" : p < 80 ? "MED" : "DEL";
+const bog = (t: string) => new Date(t).toLocaleString("es-CO", { timeZone: "America/Bogota", weekday: "long", hour: "2-digit", minute: "2-digit" });
+function ctxBlock(c: any, home: string, away: string) {
+  const out: string[] = [], x = c?.extra, lu = c?.lineups, b = c?.bookie;
+  if (x) {
+    out.push(`CONTEXTO: ${x.league || ""} ${x.round ? "jornada/fase " + x.round : ""}${x.leg ? " (ida/vuelta: " + JSON.stringify(x.leg) + ")" : ""}; hora ${bog(x.kickoff)} (Colombia)${x.stadium ? `; estadio ${x.stadium.name}, ${x.stadium.city}, ${x.stadium.surface || ""}` : ""}${x.weather ? `; clima ${x.weather.temp}°C ${x.weather.desc}, lluvia ${x.weather.rain}%` : ""}.`);
+    const ld = (n: string, l: any) => l ? `${n}: ${l.rest_days ?? "?"} días de descanso, ${l.games_14d} partidos en 14 días (todas las competiciones), forma ${l.form || "?"}` : "";
+    out.push(`ESTADO FÍSICO / CARGA: ${ld(home, x.home_load)}. ${ld(away, x.away_load)}. Menos de 4 días de descanso o 4+ partidos en 14 días indica fatiga y rotaciones.`);
+    const r = x.referee;
+    if (r) out.push(`ÁRBITRO (FotMob, temporada): ${r.name}, ${r.matches ?? "?"} partidos; amarillas ${r.yellowCards?.v ?? "?"}/partido (media liga ${r.yellowCards?.avg ?? "?"}), faltas ${r.fouls?.v ?? "?"}/partido (media ${r.fouls?.avg ?? "?"}), ${r.redCards ?? 0} rojas, ${r.penalties ?? 0} penales.`);
+  }
+  if (lu?.home) {
+    const t = (n: string, v: any) => v ? `${n} ${v.formation || ""} (DT ${v.coach || "?"}), rating medio titulares ${v.avg_rating ?? "?"}: ${(v.starters || []).map((p: any) => `${p.name} ${POS(p.pos)}${p.rating ? " " + p.rating : ""}`).join(", ")}.
+  Bajas ${n}: ${(v.out || []).map((p: any) => `${p.name} (${p.type === "injury" ? "lesión" : p.type === "suspension" ? "suspensión" : p.type || "baja"}${p.rating ? ", rating " + p.rating : ""}${p.back ? ", vuelve " + p.back : ""})`).join("; ") || "ninguna"}${v.key_out?.length ? ` — CLAVES: ${v.key_out.join(", ")}` : ""}.` : "";
+    out.push(`ALINEACIONES ${lu.type === "confirmed" ? "CONFIRMADAS" : "PROBABLES"}:\n  ${t(home, lu.home)}\n  ${t(away, lu.away)}`);
+  }
+  if (b?.odds) {
+    const pc = (v: number) => Math.round(v * 100) + "%", mv = (v: number) => v ? (v > 0 ? "+" : "") + Math.round(v * 100) + "%" : "0%";
+    out.push(`MERCADO DE APUESTAS (${b.books} casas, consenso): 1 ${b.odds.home} / X ${b.odds.draw} / 2 ${b.odds.away}; prob. justa sin margen ${pc(b.fair.home)}/${pc(b.fair.draw)}/${pc(b.fair.away)}; margen de la casa ${pc(b.margin)}. Movimiento desde apertura: local ${mv(b.move.home)}, empate ${mv(b.move.draw)}, visita ${mv(b.move.away)} (cuota que baja = entra dinero a ese lado).${b.odds.over25 ? ` Más/menos 2.5 goles: ${b.odds.over25}/${b.odds.under25} (justa más de 2.5 ${pc(b.ou_fair_over)}).` : ""}${b.value?.length ? ` Ventaja del modelo vs cuota: ${b.value.map((v: any) => `${v.pick} @${v.odds} modelo ${pc(v.model_p)} vs mercado ${pc(v.fair_p ?? 0)} (+${Math.round(v.edge * 100)}%)`).join("; ")}.` : ""}${b.fav_overpriced ? " El favorito del mercado paga menos de lo que vale según el modelo (posible protección de la casa)." : ""}`);
+  } else out.push("MERCADO DE APUESTAS: sin cuotas reales cargadas; razona con el sesgo típico del público (favorito, equipo grande, más goles).");
+  return out;
 }
 
 function parseJSON(t: string) {
@@ -89,9 +113,14 @@ async function predict() {
   const { data: ms } = await sb.from("matches").select("id,league_id,home_id,away_id,utc_time,leagues(name),home:teams!matches_home_id_fkey(name),away:teams!matches_away_id_fkey(name)")
     .eq("status", "scheduled").gte("utc_time", now.toISOString()).lte("utc_time", h48.toISOString()).order("utc_time").limit(60);
   const { data: done } = await sb.from("predictions").select("match_id,created_at").eq("model", "gemini").in("match_id", (ms || []).map((m) => m.id));
+  const { data: lus } = await sb.from("match_context").select("match_id,lineups_at,lineups->>type").in("match_id", (ms || []).map((m) => m.id));
+  const LU = new Map((lus || []).map((l: any) => [l.match_id, l]));
   const fresh = new Map((done || []).map((d) => [d.match_id, +new Date(d.created_at)]));
   // repetir si la última tiene más de 20 h (así se analiza ~2 veces: el día antes y cerca del inicio)
-  const todo = (ms || []).filter((m) => !fresh.has(m.id) || Date.now() - fresh.get(m.id)! > 20 * 3600e3).slice(0, 4);
+  // y de nuevo cuando salen las alineaciones confirmadas (~1 h antes)
+  const conf = (m: any) => { const l: any = LU.get(m.id); return l?.type === "confirmed" && +new Date(l.lineups_at) > (fresh.get(m.id) || 0); };
+  const todo = (ms || []).filter((m) => !fresh.has(m.id) || Date.now() - fresh.get(m.id)! > 20 * 3600e3 || conf(m))
+    .sort((a: any, b: any) => (conf(b) ? 1 : 0) - (conf(a) ? 1 : 0)).slice(0, 4);
   const out: any[] = [];
   for (const m of todo as any[]) {
     try {
@@ -112,12 +141,15 @@ NOTICIAS DE LOS ÚLTIMOS 7 DÍAS (titulares de Google News):
 ${newsTxt(m.home.name, nh)}
 ${newsTxt(m.away.name, na)}
 
-${SEARCH ? "Además, busca en la web lesionados, suspendidos, alineaciones probables y cuotas de este partido. " : ""}Extrae de las noticias solo bajas y datos que aparezcan explícitamente; no inventes jugadores ni cuotas (deja "injuries" vacío y "odds" en 0 si no hay datos). Combina todo con los datos y el modelo; ajusta el modelo solo cuando la información lo justifique.
+${SEARCH ? "Además, busca en la web lesionados, suspendidos, alineaciones probables y cuotas de este partido. " : ""}PIENSA COMO LA CASA DE APUESTAS: la casa fija cuotas para ganar sin importar el resultado; el público carga al favorito, a los equipos grandes, a "ambos marcan" y a "más goles", y la casa protege esos lados bajando su cuota. Identifica: (1) qué lado está cargando el público según el movimiento de cuotas y la popularidad; (2) qué resultado le conviene a la casa (el que hace perder a la mayoría); (3) si los datos reales (alineaciones, bajas claves, descanso, árbitro, fase del torneo, localía, hora, clima) respaldan o contradicen la cuota; (4) dónde hay valor (probabilidad propia mayor que la implícita de la cuota). No inventes cuotas: usa solo las del bloque MERCADO.
+Ten en cuenta explícitamente: alineaciones y bajas (lesión o suspensión) y su peso real (rating), estado físico por descanso y carga de partidos, condición local/visitante, instancia del torneo (qué se juega cada uno), árbitro designado y hora del partido.
+Extrae de las noticias solo bajas y datos que aparezcan explícitamente; no inventes jugadores ni cuotas (deja "injuries" vacío y "odds" en 0 si no hay datos). Combina todo con los datos y el modelo; ajusta el modelo solo cuando la información lo justifique.
 Responde SOLO con un bloque \`\`\`json con este formato:
 {"p_home":0.00,"p_draw":0.00,"p_away":0.00,"exp_home":0.0,"exp_away":0.0,"p_over25":0.00,"p_btts":0.00,"pick":"home|draw|away","score":"2-1","confidence":0.00,
 "injuries":[{"team":"","player":"","status":""}],"odds":{"home":0.0,"draw":0.0,"away":0.0,"bookmaker":""},
 "reasoning":"4 a 6 viñetas cortas en español que empiecen con • y citen datos concretos",
-"preview":"previa narrada de 120 a 180 palabras, como un analista de televisión: compara remates, precisión, goles y xG por condición de local/visitante, corners, disciplina y árbitro, historial y forma reciente, y termina con tu estimación 1X2",
+"preview":"previa narrada de 160 a 230 palabras, como un analista de televisión: incluye alineaciones y bajas claves, descanso y carga, fase del torneo y hora; compara remates, precisión, goles y xG por condición de local/visitante, corners, disciplina y árbitro, historial y forma; cierra con lo que ofrece el mercado, qué le conviene a la casa y tu estimación 1X2",
+"house":{"public_side":"lado que carga el público y por qué","house_side":"resultado que más le conviene a la casa","why":"explicación con datos y cuotas","trap":"apuesta trampa a evitar o vacío","value":[{"market":"","selection":"","odds":0.0,"prob":0.00}]},
 "picks":[{"market":"Goles totales","selection":"Más de 2.5","prob":0.00,"why":"dato concreto que lo respalda"}]}
 En "picks" da de 3 a 5 sugerencias en distintos mercados (goles, ambos marcan, remates, corners, tarjetas, 1X2), con la probabilidad del modelo ajustada por tu análisis; prioriza las de mayor probabilidad y respaldo en datos.
 Las probabilidades suman 1. confidence (0 a 1) mide qué tan seguro estás del pick.`;
@@ -132,8 +164,9 @@ Las probabilidades suman 1. confidence (0 a 1) mide qué tan seguro estás del p
         exp_home: j.exp_home, exp_away: j.exp_away, p_over25: j.p_over25, p_btts: j.p_btts, pick: j.pick, confidence: j.confidence,
         top_scores: j.score ? [{ s: j.score }] : null, reasoning: j.reasoning });
       if (error) throw new Error(error.message);
-      await sb.from("match_context").upsert({ match_id: m.id, summary: j.preview || j.reasoning, picks: j.picks || [], injuries: j.injuries || [], sources: g.sources, updated_at: new Date().toISOString() }, { onConflict: "match_id" });
-      if (+j.odds?.home > 1) await sb.from("odds").upsert({ match_id: m.id, source: "gemini-web", bookmaker: j.odds.bookmaker || "web", home: j.odds.home, draw: j.odds.draw, away: j.odds.away, updated_at: new Date().toISOString() });
+      await sb.from("match_context").upsert({ match_id: m.id, summary: j.preview || j.reasoning, picks: j.picks || [], house: j.house || null, injuries: j.injuries || [], sources: g.sources, updated_at: new Date().toISOString() }, { onConflict: "match_id" });
+      const { count: real } = await sb.from("odds").select("match_id", { count: "exact", head: true }).eq("match_id", m.id).eq("source", "the-odds-api");
+      if (+j.odds?.home > 1 && !real) await sb.from("odds").upsert({ match_id: m.id, source: "gemini-web", bookmaker: j.odds.bookmaker || "web", home: j.odds.home, draw: j.odds.draw, away: j.odds.away, updated_at: new Date().toISOString() }, { onConflict: "match_id,bookmaker" });
       out.push({ id: m.id, ok: true, model: g.model, searched: g.searched, searchErr: g.searchErr.slice(0, 600) });
     } catch (e) { out.push({ id: m.id, ok: false, err: String(e).slice(0, 300) }); }
   }
