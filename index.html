@@ -406,6 +406,29 @@ async function renderMatch(){const id=mcur;let r;
      <p class="mute" style="margin:6px 0">Consenso de ${b.books} casas · margen ${pc(b.margin)}${OD.over25?` · más/menos 2.5: ${OD.over25} / ${OD.under25}`:''} · ▼ cuota que baja = entra dinero</p>
      ${b.value?.length?`<p style="margin:6px 0"><b>Valor según el modelo:</b> ${b.value.map(v=>`${esc({home:hn,draw:'Empate',away:an}[v.pick]||v.pick)} @${v.odds} (modelo ${pc(v.model_p)} vs mercado ${pc(v.fair_p??0)}, +${Math.round(v.edge*100)}%${v.edge>.25?' — <b style="color:var(--acc)">diferencia demasiado grande: desconfía, probablemente el modelo tiene pocos datos</b>':''})`).join('; ')}</p>`:''}`:'<p class="mute">Sin cuotas reales todavía.</p>'}
     ${ho?`${ho.public_side?`<p style="margin:6px 0"><b>El público carga:</b> ${esc(ho.public_side)}</p>`:''}${ho.house_side?`<p style="margin:6px 0"><b>Le conviene a la casa:</b> ${esc(ho.house_side)}</p>`:''}${ho.why?`<p style="margin:6px 0">${esc(ho.why)}</p>`:''}${ho.trap?`<p style="margin:6px 0"><b style="color:var(--acc)">Trampa a evitar:</b> ${esc(ho.trap)}</p>`:''}`:''}</div>`:'';
+  // ---- recomendación final: mezcla modelo+agente con el mercado, calcula valor esperado y stake (Kelly 1/4, máx. 3%) ----
+  let recC='';
+  if(!live&&m.status!='finished'&&(OD||c?.picks?.length)){
+    const thin=(pv?.home?.n||0)<3||(pv?.away?.n||0)<3,wm=thin?.3:.5; // con pocos datos el modelo pesa menos
+    const mods=[g,po].filter(Boolean),mp=k=>mods.length?mods.reduce((a,p)=>a+ +p['p_'+k],0)/mods.length:null;
+    const cand=[];const add=(t,o,pm,pf,est)=>{if(!o||o<=1||pm==null)return;const p=wm*pm+(1-wm)*pf,ev=p*o-1;cand.push({t,o:+o.toFixed(2),p,ev,est,k:ev>0?Math.min(.03,(ev/(o-1))/4):0})};
+    if(OD){const f=b.fair,mg=1+(b.margin||0);
+      add(`Gana ${hn}`,OD.home,mp('home'),f.home);add('Empate',OD.draw,mp('draw'),f.draw);add(`Gana ${an}`,OD.away,mp('away'),f.away);
+      if(mp('home')!=null){add(`${hn} o empate (1X)`,1/((f.home+f.draw)*mg),mp('home')+mp('draw'),f.home+f.draw,1);add(`${an} o empate (X2)`,1/((f.away+f.draw)*mg),mp('away')+mp('draw'),f.away+f.draw,1)}
+      const o25=M.find(x=>x.market=='goals'&&x.line==2.5);
+      if(o25&&OD.over25&&b.ou_fair_over!=null){add('Más de 2.5 goles',OD.over25,+o25.prob,b.ou_fair_over);add('Menos de 2.5 goles',OD.under25,1-o25.prob,1-b.ou_fair_over)}}
+    const val=cand.filter(x=>x.ev>.02&&x.p>=.4&&x.ev<.25).sort((a,b)=>b.ev*b.p-a.ev*a.p)[0];
+    const safe=cand.filter(x=>x.o>=1.25).sort((a,b)=>b.p-a.p)[0];
+    const tp=(c?.picks||[]).slice().sort((a,b)=>b.prob-a.prob)[0];
+    const line=(lbl,x,col)=>`<div class="pick"><div style="display:flex;justify-content:space-between;gap:8px"><span><b style="color:${col}">${lbl}</b> ${esc(x.t)}</span><b>${x.o?'@'+x.o+(x.est?'*':''):''}</b></div><div class="mute">Probabilidad combinada ${pc(x.p)}${x.ev!=null?` · valor ${x.ev>=0?'+':''}${Math.round(x.ev*100)}%${x.ev<0?' (acierta seguido pero la cuota paga poco: a la larga pierde)':''}`:''}${x.k?` · apuesta sugerida ${(x.k*100).toFixed(1)}% de tu bankroll`:''}</div></div>`;
+    const warn=[lu?.type!='confirmed'?'la alineación aún no está confirmada (sale ~1 h antes; el agente actualiza el análisis)':'',thin?'el modelo tiene pocos partidos de estos equipos y se le dio menos peso':'',!OD?'no hay cuotas reales de este partido':''].filter(Boolean);
+    recC=`<div class="card" style="border:2px solid var(--acc)"><h3>¿Qué apostar? Recomendación final</h3>
+      ${val?line('Mejor valor:',val,'var(--acc)'):`<p style="margin:6px 0"><b>Sin valor claro:</b> ninguna cuota paga más de lo que vale según el análisis. Lo más recomendable es <b>no apostar</b> o esperar a las cuotas en vivo.</p>`}
+      ${safe&&(!val||safe.t!=val.t)?line('Más segura:',safe,'var(--pitch2)'):''}
+      ${tp?`<div class="pick"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>Mercado alternativo:</b> ${esc(tp.market)}: ${esc(tp.selection)}</span><b>${pc(tp.prob)}</b></div><div class="mute">${esc(tp.why||'')} · compara la cuota: vale la pena si paga más de ${(1/tp.prob).toFixed(2)}</div></div>`:''}
+      ${ho?.trap?`<p style="margin:6px 0"><b style="color:var(--acc)">Evita:</b> ${esc(ho.trap)}</p>`:''}
+      ${warn.length?`<p class="mute" style="margin:6px 0">Antes de apostar: ${esc(warn.join('; '))}.</p>`:''}
+      <p class="mute" style="margin:6px 0 0;font-size:13px">Probabilidad combinada = ${thin?'30% modelo/agente y 70% mercado':'50% modelo/agente y 50% mercado'}. Valor = probabilidad × cuota − 1. ${cand.some(x=>x.est)?'* Cuota estimada a partir del 1X2. ':''}Apuesta solo lo que puedas perder: ningún análisis garantiza el resultado.</p></div>`}
   $('#mbody').innerHTML=`<div class="grid2">
    <div class="card">${live&&c?.live_note?`<h2>En vivo ${esc(m.live_minute||'')}</h2><p style="white-space:pre-wrap">${esc(c.live_note)}</p>`:''}
      ${c?.summary?`<h2>Previa del agente</h2><p style="white-space:pre-wrap">${esc(c.summary)}</p>`:'<h2>Previa</h2><p class="mute">El agente redacta la previa en las 48 h anteriores al partido.</p>'}
@@ -414,7 +437,7 @@ async function renderMatch(){const id=mcur;let r;
      ${live?picks(c?.live_picks,'Sugerencias en vivo'):''}${picks(c?.picks,'Sugerencias de la previa')}
      ${c?.injuries?.length?`<p><b>Bajas y dudas:</b> ${c.injuries.map(x=>esc(`${x.player} (${x.team}): ${x.status}`)).join('; ')}</p>`:''}</div>
    ${st.length?`<div class="card"><h3>Estadísticas ${live?'en vivo':'del partido'}</h3><div class="cmp">${cmpRow('xG',H.xg,A.xg)}${cmpRow('Remates',H.shots,A.shots)}${cmpRow('A puerta',H.sot,A.sot)}${cmpRow('Ocasiones claras',H.big_chances,A.big_chances)}${cmpRow('Posesión %',H.possession,A.possession)}${cmpRow('Corners',H.corners,A.corners)}${cmpRow('Amarillas',H.yellows,A.yellows)}${cmpRow('Faltas',H.fouls,A.fouls)}</div></div>`:''}
-   ${prof}${houseC}${ctxC}</div>
+   ${prof}${houseC}${recC}${ctxC}</div>
    ${luC}
    ${M.length?`<h2 style="margin-top:24px">Probabilidades por mercado ${live?'(en vivo)':''}</h2><div class="grid2">${mkHTML}</div><p class="mute">Modelo propio con los promedios de local y visitante de esta temporada${live?' y el ritmo del partido':''}; en naranja, 70% o más.</p>`:''}
    <div class="grid2" style="margin-top:20px">${hh}${ins}</div>
