@@ -139,6 +139,7 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 </header>
 <nav class="tabs"><div class="in scroll" role="tablist" id="tabs">
 <button role="tab" data-t="tabla" aria-selected="true">Tabla</button>
+<button role="tab" data-t="todo">Todo</button>
 <button role="tab" data-t="vivo">En vivo<span class="cnt" id="vcnt" hidden></span></button>
 <button role="tab" data-t="partidos">Partidos</button>
 <button role="tab" data-t="equipo">Equipo</button>
@@ -172,6 +173,12 @@ footer{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
 <section id="v-pred" hidden>
 <div class="row"><select id="pa" aria-label="Equipo local"></select><span class="mute">vs</span><select id="pb" aria-label="Equipo visitante"></select><button id="pswap">Invertir</button></div>
 <div id="pout"></div>
+</section>
+<section id="v-todo" hidden>
+<h2>Todos los próximos partidos</h2>
+<p class="mute">Todas las ligas, ordenados del pronóstico más probable al menos probable. Solo se muestran apuestas con probabilidad entre 50% y 87% (las más seguras pagan muy poco). Probabilidad = promedio del agente IA y el modelo estadístico, mezclado 50/50 con las cuotas del mercado cuando existen. Si la casa paga más que la "cuota mínima", hay valor. Apuesta solo lo que puedas perder.</p>
+<div class="row"><div class="seg" id="todoh"><button data-h="24">24 h</button><button data-h="72" aria-pressed="true">3 días</button><button data-h="0">Todos</button></div></div>
+<div id="todolist"></div>
 </section>
 <section id="v-prono" hidden>
 <div class="stat3" id="acc" style="margin-bottom:18px"></div>
@@ -318,6 +325,57 @@ function bestPick(m){const c=L.ctx?.get(String(m.id)),P=k=>(L.preds||[]).find(p=
     const dc=[[+pr.p_home + +pr.p_draw,m.hn+' o empate'],[+pr.p_away + +pr.p_draw,m.an+' o empate']].sort((a,b)=>b[0]-a[0])[0];best={t:'Doble oportunidad: '+dc[1],p:dc[0]}}
   if(pk)return{t:`${pk.market}: ${pk.selection}`,p:+pk.prob,fav};
   return best?{...best,fav}:null}
+// ---------- más pronósticos por partido: todos los mercados desde goles esperados (Poisson), mercado y agente ----------
+const MKS={corners:'Corners totales',cards:'Tarjetas amarillas',shots:'Remates totales',sot:'Remates a puerta'};
+function progs(m,lg,mk){lg=lg||L;const P=k=>(lg.preds||[]).find(p=>p.match_id==m.id&&p.model==k),ms=[P('gemini'),P('poisson')].filter(Boolean);if(!ms.length)return[];
+  const av=k=>{const v=ms.map(p=>+p[k]).filter(x=>x>=0);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};
+  const c=lg.ctx?.get(String(m.id)),f=c?.bookie?.fair,hn=m.hn,an=m.an,out=[],add=(g,t,p)=>{if(p!=null&&p>0&&p<1)out.push({g,t,p})};
+  let ph=av('p_home'),pd=av('p_draw'),pa=av('p_away');
+  if(f?.home){ph=(ph+ +f.home)/2;pd=(pd+ +f.draw)/2;pa=(pa+ +f.away)/2} // 50% modelos, 50% mercado
+  const s=ph+pd+pa;ph/=s;pd/=s;pa/=s;
+  add('Resultado',`Gana ${hn}`,ph);add('Resultado','Empate',pd);add('Resultado',`Gana ${an}`,pa);
+  add('Doble oportunidad',`${hn} o empate (1X)`,ph+pd);add('Doble oportunidad',`${an} o empate (X2)`,pa+pd);add('Doble oportunidad',`${hn} o ${an} (12)`,ph+pa);
+  add('Empate no apuesta',`${hn} (empate devuelve)`,ph/(ph+pa));add('Empate no apuesta',`${an} (empate devuelve)`,pa/(ph+pa));
+  const lh=av('exp_home'),la=av('exp_away');
+  if(lh>0&&la>0){const X=[];let n=0;for(let i=0;i<=10;i++)for(let j=0;j<=10;j++){const p=pois(lh,i)*pois(la,j);X.push([i,j,p]);n+=p}X.forEach(x=>x[2]/=n);
+    const S=fn=>X.reduce((a,[i,j,p])=>a+(fn(i,j)?p:0),0);
+    for(const l of [0.5,1.5,2.5,3.5,4.5]){const o=S((i,j)=>i+j>l);add('Goles',`Más de ${l} goles`,o);add('Goles',`Menos de ${l} goles`,1-o)}
+    for(const [nm,k] of [[hn,0],[an,1]]){const g=(i,j)=>k?j:i;add('Goles por equipo',`${nm} marca`,S((i,j)=>g(i,j)>0));add('Goles por equipo',`${nm} más de 1.5 goles`,S((i,j)=>g(i,j)>1));add('Goles por equipo',`${nm} no marca`,S((i,j)=>g(i,j)==0))}
+    const bt=S((i,j)=>i&&j);add('Ambos marcan','Ambos marcan: Sí',bt);add('Ambos marcan','Ambos marcan: No',1-bt);
+    add('Ambos marcan','Ambos marcan y más de 2.5',S((i,j)=>i&&j&&i+j>2));
+    add('Hándicap',`${hn} -1.5 (gana por 2+)`,S((i,j)=>i-j>=2));add('Hándicap',`${an} +1.5`,S((i,j)=>i-j<2));
+    add('Hándicap',`${an} -1.5 (gana por 2+)`,S((i,j)=>j-i>=2));add('Hándicap',`${hn} +1.5`,S((i,j)=>j-i<2));
+    add('Portería a cero',`${hn} gana sin recibir gol`,S((i,j)=>i>j&&j==0));add('Portería a cero',`${an} gana sin recibir gol`,S((i,j)=>j>i&&i==0));
+    X.sort((a,b)=>b[2]-a[2]).slice(0,3).forEach(([i,j,p])=>add('Marcador exacto',`Marcador ${i}-${j}`,p))}
+  else{const o=av('p_over25'),b=av('p_btts');if(o!=null){add('Goles','Más de 2.5 goles',o);add('Goles','Menos de 2.5 goles',1-o)}if(b!=null){add('Ambos marcan','Ambos marcan: Sí',b);add('Ambos marcan','Ambos marcan: No',1-b)}}
+  for(const x of mk||[])if(MKS[x.market]||x.market=='corners_home'||x.market=='corners_away'){const g=x.market=='corners_home'?`Corners ${hn}`:x.market=='corners_away'?`Corners ${an}`:MKS[x.market];
+    add(x.market.startsWith('corners')?'Corners':g,`${g}: más de ${x.line}`,+x.prob);add(x.market.startsWith('corners')?'Corners':g,`${g}: menos de ${x.line}`,1-x.prob)}
+  for(const x of c?.picks||[])if(+x.prob>0)add('Agente IA',`${x.market}: ${x.selection}`,+x.prob);
+  return out.map(x=>({...x,o:1/x.p})).sort((a,b)=>b.p-a.p)}
+// apostable: probable pero con cuota que aún paga algo (cuota justa ≥ 1.15)
+const betable=l=>l.filter(x=>x.p>=.5&&x.p<=.87&&x.g!='Empate no apuesta');
+const conf=p=>p>=.75?['Alta','hi']:p>=.62?['Media','md']:['Baja',''];
+const pickRow=(x,big)=>`<span>${esc(x.t)} <span class="mute" style="font-size:13px">${esc(x.g)}</span></span><b class="${conf(x.p)[1]}">${Math.round(x.p*100)}%</b><span class="mute" style="grid-column:1/-1;font-size:13px;margin-top:-4px">cuota mínima para tener valor: ${x.o.toFixed(2)}</span>`;
+const TD={at:Date.now(),mk:new Map(),busy:false};
+async function todo(){const box=$('#todolist');if(!box||!D)return;$$('#todoh button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.h==(st.th||'72')));
+  const now=Date.now(),hz=+(st.th||72)*36e5,up=[];
+  for(const lg of D.leagues)for(const m of lg.matches){const t=+new Date(m.t);if(!m.fin&&!m.can&&!m.live&&t>now&&(!hz||t-now<=hz))up.push([m,lg])}
+  if(now-TD.at>6e5){TD.mk=new Map();TD.at=now}const need=up.map(x=>x[0].id).filter(i=>!TD.mk.has(String(i)));
+  if(!TD.busy&&need.length){TD.busy=true;box.innerHTML='<p class="mute">Calculando pronósticos de todas las ligas…</p>';
+    try{const ids=need,ch=[];for(const i of ids)TD.mk.set(String(i),[]);for(let i=0;i<ids.length;i+=30)ch.push(ids.slice(i,i+30));
+      const rs=await Promise.all(ch.map(c=>q(`market_preds?phase=eq.pre&match_id=in.(${c.join(',')})&limit=2000`).catch(()=>[])));
+      for(const r of rs.flat())TD.mk.get(String(r.match_id))?.push(r)}finally{TD.busy=false}
+    if(st.tab!='todo')return}
+  const it=up.map(([m,lg])=>{const l=progs(m,lg,TD.mk.get(String(m.id))),b=betable(l);return b.length?{m,lg,b,l}:null}).filter(Boolean).sort((a,b)=>b.b[0].p-a.b[0].p);
+  const rs=g=>{try{const a=JSON.parse(g);return Array.isArray(a)?a[0]:g}catch(e){return String(g).split('\n')[0]}};
+  box.innerHTML=it.length?it.map(({m,lg,b},i)=>{const x=b[0],[cl]=conf(x.p),g=(lg.preds||[]).find(p=>p.match_id==m.id&&p.model=='gemini');
+    const more=b.slice(1).filter(y=>y.g!=x.g||y.t!=x.t).filter((y,k,a)=>a.findIndex(z=>z.g==y.g)==k).slice(0,5);
+    return `<div class="card" data-mid="${esc(m.id)}" role="button" tabindex="0" style="margin-bottom:12px;cursor:pointer"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="mute">#${i+1} · ${esc(ES[lg.id]||ES[lg.name]||lg.name)}</span><span class="mute">${esc(fmtD(m.t))}</span></div>
+      <h3 style="margin:4px 0 6px">${esc(m.hn)} vs ${esc(m.an)}</h3>
+      <div class="pick" style="margin:6px 0"><div class="mk">${pickRow(x)}</div><div class="mute" style="font-size:13px">Confianza <b style="font-size:14px">${cl}</b></div></div>
+      ${more.length?`<p style="margin:8px 0 4px;font-weight:600">Otros pronósticos</p><div class="mk">${more.map(y=>pickRow(y)).join('')}</div>`:''}
+      ${g?.reasoning?`<p class="mute" style="margin:6px 0 0;font-size:14px">${esc(rs(g.reasoning))}</p>`:''}${rbx(m)}
+      <p class="mute" style="margin:6px 0 0;font-size:13px">Toca para ver el análisis completo</p></div>`}).join(''):'<p class="mute">No hay partidos con pronóstico en este periodo. Las predicciones se generan para los próximos 10 días.</p>'}
 function partidos(){$('#mlist').innerHTML=L.matches.filter(m=>String(m.r)==String(st.round)).sort((a,b)=>a.t<b.t?-1:1).map(mrow).join('')}
 
 function split(id){const g=hist()[id]||[];const f=k=>g.filter(k);const s=a=>({n:a.length,gf:a.reduce((x,y)=>x+y.gf,0),ga:a.reduce((x,y)=>x+y.ga,0),pts:a.reduce((x,y)=>x+(y.res=='W'?3:y.res=='D'?1:0),0),cs:a.filter(x=>x.ga==0).length,btts:a.filter(x=>x.gf&&x.ga).length,o25:a.filter(x=>x.gf+x.ga>2).length});
@@ -384,6 +442,7 @@ function prono(){const P=L.preds||[];if(!P.length){$('#acc').innerHTML='';$('#pl
     ${g?`<p style="margin:10px 0 0;font-weight:600">Agente IA</p>${bar(g)}`:''}
     ${po?`<p style="margin:10px 0 0;font-weight:600">Modelo estadístico</p>${bar(po)}`:''}
     <p style="margin:10px 0 0">Favorito: <b>${esc(pick)}</b>${main.top_scores?.[0]?.s?` · marcador probable <b>${esc(main.top_scores[0].s)}</b>`:''}${g?.confidence?` · confianza ${pc(g.confidence)}`:''} · más de 2.5: ${pc(main.p_over25)} · ambos marcan: ${pc(main.p_btts)}</p>
+    ${(()=>{const b=betable(progs(m)).filter((y,k,a)=>a.findIndex(z=>z.g==y.g)==k).slice(0,6);return b.length?`<p style="margin:10px 0 4px;font-weight:600">Más pronósticos</p><div class="mk">${b.map(y=>pickRow(y)).join('')}</div>`:''})()}
     ${g?.reasoning?`<p style="white-space:pre-wrap;margin:10px 0 0">${esc(g.reasoning)}</p>`:'<p class="mute">El agente analiza cada partido en las 48 h previas.</p>'}
     ${c?.injuries?.length?`<p style="margin:8px 0 0"><b>Bajas y dudas:</b> ${c.injuries.map(x=>esc(`${x.player} (${x.team}): ${x.status}`)).join('; ')}</p>`:''}
     <button data-mid="${esc(m.id)}" style="margin-top:10px">Ver análisis completo</button>
@@ -411,6 +470,9 @@ async function renderMatch(){const id=mcur;let r;
   const ORD=['goals','btts','shots','sot','corners','corners_home','corners_away','cards'],groups=[...new Set(M.map(x=>x.market))].sort((a,b)=>ORD.indexOf(a)-ORD.indexOf(b));
   const mkHTML=groups.map(gk=>{const rows=M.filter(x=>x.market==gk),ex=rows.find(x=>x.expected!=null);return `<div class="card"><h3>${MKN[gk]||gk}${ex?` <span class="mute" style="font:400 14px Barlow">esperado ${(+ex.expected).toFixed(1)}</span>`:''}</h3><div class="mk">${rows.map(x=>`<span>${gk=='btts'?'Sí':'Más de '+x.line}</span><b>${pc(x.prob)}</b><span class="t"><i class="${x.prob>=.7?'hi':''}" style="width:${x.prob*100}%"></i></span>`).join('')}</div></div>`}).join('');
   const pv=c?.preview,ph=pv?.home,pa=pv?.away;
+  let allC='';if(!live&&m.status!='finished'&&D){const lg=D.leagues.find(l=>l.matches.some(x=>String(x.id)==id)),mm=lg?.matches.find(x=>String(x.id)==id);
+    const l=mm?progs(mm,lg,mk.filter(x=>x.phase=='pre')):[];
+    if(l.length)allC=`<div class="card" style="margin-top:20px"><h2>Todos los pronósticos (${l.length})</h2><p class="mute">Ordenados del más probable al menos probable. Los de más de 87% pagan muy poco; los de menos de 50% son arriesgados.</p><div class="mk">${l.map(y=>pickRow(y)).join('')}</div></div>`}
   const prof=ph||pa?`<div class="card"><h3>Perfil: ${esc(hn)} en casa vs ${esc(an)} fuera</h3><p class="mute" style="margin:0 0 6px">Promedios por partido esta temporada (${ph?.n??0} y ${pa?.n??0} partidos)</p><div class="cmp">
     ${cmpRow('Remates',ph?.shots,pa?.shots)}${cmpRow('Remates a puerta',ph?.sot,pa?.sot)}${cmpRow('Precisión de remate %',ph?.shots?Math.round(ph.sot/ph.shots*100):null,pa?.shots?Math.round(pa.sot/pa.shots*100):null)}
     ${cmpRow('Remates concedidos',ph?.shots_c,pa?.shots_c)}${cmpRow('Corners a favor',ph?.corners,pa?.corners)}${cmpRow('Corners concedidos',ph?.corners_c,pa?.corners_c)}${cmpRow('Amarillas',ph?.yellows,pa?.yellows)}${cmpRow('Faltas',ph?.fouls,pa?.fouls)}</div>
@@ -466,6 +528,7 @@ async function renderMatch(){const id=mcur;let r;
      ${c?.injuries?.length?`<p><b>Bajas y dudas:</b> ${c.injuries.map(x=>esc(`${x.player} (${x.team}): ${x.status}`)).join('; ')}</p>`:''}</div>
    ${st.length?`<div class="card"><h3>Estadísticas ${live?'en vivo':'del partido'}</h3><div class="cmp">${cmpRow('xG',H.xg,A.xg)}${cmpRow('Remates',H.shots,A.shots)}${cmpRow('A puerta',H.sot,A.sot)}${cmpRow('Ocasiones claras',H.big_chances,A.big_chances)}${cmpRow('Posesión %',H.possession,A.possession)}${cmpRow('Corners',H.corners,A.corners)}${cmpRow('Amarillas',H.yellows,A.yellows)}${cmpRow('Faltas',H.fouls,A.fouls)}</div></div>`:''}
    ${prof}${houseC}${recC}${ctxC}</div>
+   ${allC}
    ${luC}
    ${fc?.length?`<div class="card" style="margin-top:20px"><h2>Pronóstico vs resultado real</h2>${m.status=='finished'?'':'<p class="mute">Pronósticos congelados al inicio; se liquidan al terminar.</p>'}${fcRows(fc,hn,an)}</div>`:''}
    ${M.length?`<h2 style="margin-top:24px">Probabilidades por mercado ${live?'(en vivo)':''}</h2><div class="grid2">${mkHTML}</div><p class="mute">Modelo propio con los promedios de local y visitante de esta temporada${live?' y el ritmo del partido':''}; en naranja, 70% o más.</p>`:''}
@@ -586,9 +649,10 @@ setInterval(()=>{if(document.hidden)return;$$('[data-rbclk]').forEach(el=>{const
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)rbTick()});addEventListener('online',rbTick);
 rbTick();
 
-function setTab(t){if(t=='ia'&&$('#tabia').hidden)t='tabla';st.tab=t;if(t=='hist')histTab();if(t=='vivo')vivo();$$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t==t));$$('main section').forEach(s=>s.hidden=s.id!='v-'+t);save()}
+function setTab(t){if(t=='ia'&&$('#tabia').hidden)t='tabla';st.tab=t;if(t=='hist')histTab();if(t=='vivo')vivo();if(t=='todo')todo();$$('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t==t));$$('main section').forEach(s=>s.hidden=s.id!='v-'+t);save()}
 
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setLeague(+b.dataset.i)});
+$('#todoh').addEventListener('click',e=>{const b=e.target.closest('button');if(b){st.th=b.dataset.h;todo();save()}});
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.t)});
 $('#tview').addEventListener('click',e=>{const b=e.target.closest('button');if(b){st.tv=b.dataset.v;tabla();save()}});
 $('#lview').addEventListener('click',e=>{const b=e.target.closest('button');if(b){st.lv=b.dataset.v;lideres();save()}});
