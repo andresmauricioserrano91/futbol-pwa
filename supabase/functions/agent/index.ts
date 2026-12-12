@@ -57,6 +57,16 @@ async function teamBlock(leagueId: number, teamId: number, name: string) {
   return `${name}: general ${v("all")} | local ${v("home")} | visita ${v("away")} | xG ${xg?.xg ?? "?"} a favor, ${xg?.xga ?? "?"} en contra, xPts ${xg?.xpts ?? "?"} (posición xG ${xg?.xpos ?? "?"}) | últimos: ${last}`;
 }
 
+// tendencias por condición: lo que hace el local en casa y el visitante fuera (goles, ambos marcan, vallas invictas)
+async function splitBlock(leagueId: number, teamId: number, name: string, home: boolean) {
+  const { data: ms } = await sb.from("matches").select("home_goals,away_goals,utc_time").eq("league_id", leagueId).eq("status", "finished")
+    .eq(home ? "home_id" : "away_id", teamId).order("utc_time", { ascending: false }).limit(10);
+  const g = (ms || []).filter((m) => m.home_goals != null).map((m) => home ? [m.home_goals, m.away_goals] : [m.away_goals, m.home_goals]);
+  if (!g.length) return `${name} ${home ? "en casa" : "fuera"}: sin partidos.`;
+  const n = g.length, P = (f: (x: number[]) => boolean) => `${Math.round(g.filter(f).length / n * 100)}%`;
+  return `${name} ${home ? "EN CASA" : "FUERA"} (últimos ${n}): marca ${(g.reduce((a, x) => a + x[0], 0) / n).toFixed(2)} y recibe ${(g.reduce((a, x) => a + x[1], 0) / n).toFixed(2)} por partido; gana ${P((x) => x[0] > x[1])}, empata ${P((x) => x[0] === x[1])}, pierde ${P((x) => x[0] < x[1])}; marcó en ${P((x) => x[0] > 0)}, valla invicta ${P((x) => x[1] === 0)}, ambos marcan ${P((x) => x[0] > 0 && x[1] > 0)}, más de 1.5 ${P((x) => x[0] + x[1] > 1)}, más de 2.5 ${P((x) => x[0] + x[1] > 2)}. Secuencia (más reciente primero): ${g.map((x) => x.join("-")).join(", ")}.`;
+}
+
 const MK: Record<string, string> = { goals: "Goles totales", btts: "Ambos marcan", shots: "Remates totales", sot: "Remates a puerta totales", corners: "Corners totales", corners_home: "Corners local", corners_away: "Corners visitante", cards: "Tarjetas amarillas totales" };
 const pct = (v: any) => `${Math.round(+v * 100)}%`;
 async function statsBlock(matchId: number, home: string, away: string, phase = "pre") {
@@ -135,14 +145,16 @@ async function predict() {
       const { data: po } = await sb.from("predictions").select("p_home,p_draw,p_away,exp_home,exp_away").eq("match_id", m.id).eq("model", "poisson").maybeSingle();
       const { data: h2h } = await sb.from("matches").select("home_id,home_goals,away_goals,utc_time").eq("status", "finished")
         .or(`and(home_id.eq.${m.home_id},away_id.eq.${m.away_id}),and(home_id.eq.${m.away_id},away_id.eq.${m.home_id})`);
-      const ctx = [await teamBlock(m.league_id, m.home_id, m.home.name), await teamBlock(m.league_id, m.away_id, m.away.name)].join("\n");
+      const ctx = [await teamBlock(m.league_id, m.home_id, m.home.name), await teamBlock(m.league_id, m.away_id, m.away.name),
+        "TENDENCIAS POR CONDICIÓN (clave para goles y ambos marcan):", await splitBlock(m.league_id, m.home_id, m.home.name, true), await splitBlock(m.league_id, m.away_id, m.away.name, false)].join("\n");
+      const sblock = await statsBlock(m.id, m.home.name, m.away.name);
       const [nh, na] = await Promise.all([news(m.home.name), news(m.away.name)]);
       const prompt = `${TODAY()}
 Eres un analista profesional de fútbol que predice resultados. Partido: ${m.home.name} (local) vs ${m.away.name} (visitante), ${m.leagues.name}, ${m.utc_time} UTC.
 DATOS DE LA BASE (temporada actual):
 ${ctx}
 Cara a cara esta temporada: ${(h2h || []).map((x) => `${x.home_id === m.home_id ? m.home.name : m.away.name} local ${x.home_goals}-${x.away_goals}`).join("; ") || "ninguno"}
-${await statsBlock(m.id, m.home.name, m.away.name)}
+${sblock}
 ${(await sb.from("learning").select("value").eq("key", "summary").maybeSingle()).data?.value?.note || ""}
 ${(() => { const d: any = prev.get(m.id); return d ? `TU ANÁLISIS ANTERIOR (${new Date(d.created_at).toISOString().slice(0, 16)} UTC): local ${d.p_home}, empate ${d.p_draw}, visita ${d.p_away}, goles ${d.exp_home}-${d.exp_away}. MOTIVO DE ESTE NUEVO ANÁLISIS: ${why(m)}. Ajusta tus probabilidades según lo que cambió; no repitas el análisis anterior si nada lo justifica.\n` : ""; })()}Modelo estadístico Poisson+xG: local ${po?.p_home ?? "?"}, empate ${po?.p_draw ?? "?"}, visita ${po?.p_away ?? "?"}, goles esperados ${po?.exp_home ?? "?"}-${po?.exp_away ?? "?"}.
 
@@ -167,6 +179,35 @@ Las probabilidades suman 1. confidence (0 a 1) mide qué tan seguro estás del p
       if (!g.sources.length) g.sources = [...nh, ...na].slice(0, 10).map(({ title, uri }) => ({ title, uri }));
       const j = parseJSON(g.text);
       if (!j) throw new Error("respuesta sin JSON");
+      // ---- segundo agente: jefe de riesgo de la casa. Revisa el análisis contra los datos y corrige ----
+      let review = "";
+      try {
+        const rp = `${TODAY()}
+Eres el JEFE DE RIESGO de una casa de apuestas. Un analista propuso el análisis de abajo para ${m.home.name} (local) vs ${m.away.name} (visitante). Tu trabajo es evitar pérdidas: busca errores y exceso de confianza.
+DATOS:
+${ctx}
+${sblock}
+${(await sb.from("learning").select("value").eq("key", "summary").maybeSingle()).data?.value?.note || ""}
+ANÁLISIS DEL ANALISTA:
+${JSON.stringify({ p_home: j.p_home, p_draw: j.p_draw, p_away: j.p_away, exp_home: j.exp_home, exp_away: j.exp_away, p_over25: j.p_over25, p_btts: j.p_btts, picks: j.picks, reasoning: j.reasoning })}
+REGLAS DE REVISIÓN:
+1) Cada pick debe estar respaldado por al menos 2 datos independientes (tendencia por condición, xG, modelo, árbitro, alineaciones, mercado). Si las TENDENCIAS POR CONDICIÓN lo contradicen (p. ej. "ambos marcan" o "más de 2.5" cuando el local casi no marca en casa o el visitante no recibe fuera), elimínalo o bájale la probabilidad.
+2) El favorito visitante y el equipo "grande" suelen estar sobrevalorados: no des más de 50% a una victoria visitante sin respaldo fuerte; considera siempre el empate.
+3) Los mercados con mal historial en la memoria deben bajar o eliminarse.
+4) Prefiere mercados de menor varianza (doble oportunidad, menos/más de 1.5 o 3.5, corners y tarjetas con tendencia clara) sobre 1X2 ajustados.
+5) Las probabilidades deben ser realistas: si los datos son mixtos, acércalas al 50%.
+Responde SOLO con \`\`\`json {"p_home":0.00,"p_draw":0.00,"p_away":0.00,"exp_home":0.0,"exp_away":0.0,"p_over25":0.00,"p_btts":0.00,"picks":[{"market":"","selection":"","prob":0.00,"why":"datos que lo respaldan"}],"changes":"viñetas que empiecen con • explicando qué corregiste y por qué (o • Sin cambios)"} con 3 a 5 picks finales.`;
+        const r = parseJSON((await gemini(rp, false)).text);
+        if (r && +r.p_home > 0 && +r.p_away > 0) {
+          for (const k of ["p_home", "p_draw", "p_away", "exp_home", "exp_away", "p_over25", "p_btts"]) if (r[k] != null && +r[k] >= 0) j[k] = +r[k];
+          if (Array.isArray(r.picks) && r.picks.length) j.picks = r.picks;
+          review = String(r.changes || "");
+          j.pick = (["home", "draw", "away"] as const).reduce((a, k) => +j["p_" + k] > +j["p_" + a] ? k : a, "home" as string);
+        }
+      } catch (_) { /* si la revisión falla, se publica el análisis original */ }
+      { let rz: any = j.reasoning; try { if (typeof rz === "string" && rz.trim().startsWith("[")) rz = JSON.parse(rz); } catch (_) { /* texto */ }
+        j.reasoning = Array.isArray(rz) ? rz.join("\n") : String(rz ?? ""); }
+      if (review) j.reasoning = j.reasoning + "\n\nREVISIÓN DEL JEFE DE RIESGO:\n" + review;
       const s = (+j.p_home || 0) + (+j.p_draw || 0) + (+j.p_away || 0) || 1;
       await sb.from("predictions").delete().eq("match_id", m.id).eq("model", "gemini").is("correct", null);
       const { error } = await sb.from("predictions").insert({ match_id: m.id, model: "gemini", phase: "pre",
